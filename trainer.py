@@ -103,21 +103,68 @@ class SutraXDataset:
 class SutraXTrainerNumPy:
     """
     Sovereign From-Scratch Training Engine in pure NumPy 2.x.
-    Optimizes Variational Free Energy F_t with gradient descent and live synaptogenesis.
+    Optimizes Variational Free Energy F_t with sovereign AdamW gradient descent and live synaptogenesis.
     """
 
     def __init__(
         self,
         model: SutraXModelNumPy,
         learning_rate: Optional[float] = None,
-        weight_decay: Optional[float] = None
+        weight_decay: Optional[float] = None,
+        beta1: float = 0.9,
+        beta2: float = 0.999,
+        eps: float = 1e-8
     ):
         self.model = model
         self.cfg = model.cfg
         self.lr = learning_rate or self.cfg.learning_rate
         self.weight_decay = weight_decay or self.cfg.weight_decay
+        self.beta1 = beta1
+        self.beta2 = beta2
+        self.eps = eps
         self.step_count = 0
         self.history: List[Dict[str, float]] = []
+        self.kl_history: List[float] = []
+        self.warmup_steps = 150  # 2 epochs warmup before synaptogenesis triggers
+
+        # Sovereign Pure-NumPy AdamW Moment Buffers (Loshchilov & Hutter, 2017)
+        self.m: Dict[str, np.ndarray] = {}
+        self.v: Dict[str, np.ndarray] = {}
+
+    def _adamw_step(
+        self,
+        param: np.ndarray,
+        grad: np.ndarray,
+        key: str,
+        lr: float,
+        weight_decay: float
+    ) -> np.ndarray:
+        """
+        Executes a sovereign AdamW parameter update in pure NumPy.
+        Tracks 1st moment (momentum) and 2nd moment (variance) to balance coordinate frequencies.
+        """
+        if key not in self.m:
+            self.m[key] = np.zeros_like(param)
+            self.v[key] = np.zeros_like(param)
+
+        m = self.m[key]
+        v = self.v[key]
+
+        # 1. Update running biased moments
+        m[:] = self.beta1 * m + (1.0 - self.beta1) * grad
+        v[:] = self.beta2 * v + (1.0 - self.beta2) * (grad ** 2)
+
+        # 2. Compute bias-corrected moments
+        t = self.step_count + 1
+        bias_corr1 = 1.0 - (self.beta1 ** t)
+        bias_corr2 = 1.0 - (self.beta2 ** t)
+        m_hat = m / max(1e-12, bias_corr1)
+        v_hat = v / max(1e-12, bias_corr2)
+
+        # 3. Decoupled weight decay and adaptive step
+        step = (m_hat / (np.sqrt(v_hat) + self.eps)) + weight_decay * param
+        param -= lr * step
+        return param
 
     def train_step(
         self,
@@ -128,7 +175,7 @@ class SutraXTrainerNumPy:
         Executes a single optimization step minimizing Free Energy F_t:
         1. Forward pass sequence rollout
         2. Softmax cross-entropy gradient computation
-        3. Parameter update with weight decay and gradient clipping
+        3. AdamW parameter update with decoupled weight decay and coordinate-wise variance scaling
         4. Test-time synaptogenesis if D_KL > theta_surprise
         """
         B, T = x_batch.shape
@@ -163,14 +210,14 @@ class SutraXTrainerNumPy:
         if grad_norm > self.cfg.grad_clip:
             grad_lm_head = grad_lm_head * (self.cfg.grad_clip / (grad_norm + 1e-8))
 
-        # Parameter update with AdamW-style weight decay
-        self.model.lm_head -= self.lr * (grad_lm_head + self.weight_decay * self.model.lm_head)
+        # Sovereign AdamW update for LM Head
+        self._adamw_step(self.model.lm_head, grad_lm_head, "lm_head", self.lr, self.weight_decay)
 
         # Gradient backpropagation through deep cognitive layers
         grad_hidden = grad_logits @ self.model.lm_head.T  # (N, d)
         dh = grad_hidden.copy()
 
-        for layer in reversed(self.model.layers):
+        for l_idx, layer in reversed(list(enumerate(self.model.layers))):
             # Gradient clipping for numerical stability
             dh_norm = float(np.linalg.norm(dh))
             if dh_norm > self.cfg.grad_clip:
@@ -181,17 +228,19 @@ class SutraXTrainerNumPy:
             dW_in = dh.T @ flat_hidden / float(N)
             dW_Q = dh.T @ flat_hidden / float(N)
 
-            # Update layer weights with weight decay
-            layer.attractor.W_V -= self.lr * 0.5 * (dW_V + self.weight_decay * layer.attractor.W_V)
-            layer.liquid_ode.W_in -= self.lr * 0.5 * (dW_in + self.weight_decay * layer.liquid_ode.W_in)
-            layer.attractor.W_Q -= self.lr * 0.5 * (dW_Q + self.weight_decay * layer.attractor.W_Q)
+            # Sovereign AdamW updates for layer parameters
+            self._adamw_step(layer.attractor.W_V, dW_V, f"l_{l_idx}_W_V", self.lr * 0.5, self.weight_decay)
+            self._adamw_step(layer.liquid_ode.W_in, dW_in, f"l_{l_idx}_W_in", self.lr * 0.5, self.weight_decay)
+            self._adamw_step(layer.attractor.W_Q, dW_Q, f"l_{l_idx}_W_Q", self.lr * 0.5, self.weight_decay)
 
             # Backpropagate gradient to preceding layer
             dh = dh @ layer.attractor.W_V
 
-        # Gradient update to token input embeddings
+        # Gradient update to token input embeddings via AdamW (0.0 weight decay to preserve representation norms)
         flat_inputs = x_batch.reshape(-1)
-        np.add.at(self.model.embedding, flat_inputs, -self.lr * 0.2 * dh)
+        grad_embed = np.zeros_like(self.model.embedding)
+        np.add.at(grad_embed, flat_inputs, dh / float(N))
+        self._adamw_step(self.model.embedding, grad_embed, "embedding", self.lr * 0.2, 0.0)
 
         # Active Inference Epistemic Evaluation
         final_l_state = states[-1]
@@ -206,17 +255,32 @@ class SutraXTrainerNumPy:
         d_kl = self.model.active_inf.gaussian_kl_divergence(mu_q, log_sig, mu_p, log_sig)
         f_total = nll_loss + self.cfg.beta_kl * d_kl
 
-        # Autonomous Paninian Synaptogenesis Hook (Module 6)
+        # Update running KL divergence history for statistical calibration
+        self.kl_history.append(float(d_kl))
+        if len(self.kl_history) > 200:
+            self.kl_history.pop(0)
+
+        # Autonomous Paninian Synaptogenesis Hook (Module 6) - Controlled & Calibrated
         panini_triggered = False
-        if d_kl > self.cfg.theta_surprise:
+        if len(self.kl_history) >= 20:
+            kl_mean = float(np.mean(self.kl_history))
+            kl_std = float(np.std(self.kl_history))
+            adaptive_threshold = max(self.cfg.theta_surprise, kl_mean + 2.5 * max(1e-3, kl_std))
+        else:
+            adaptive_threshold = 1e9  # Let baseline establish first
+
+        # Controlled trigger: only after warmup and on genuine statistical surprise
+        if self.step_count > self.warmup_steps and d_kl > adaptive_threshold:
             residual = mu_q - mu_p
             R_sutra, dW_syn, rank, top_sv = self.model.panini.synthesize_sutra(residual, self.model.nyaya.Pi_v)
             self.model.nyaya.add_rule(R_sutra)
+            # Gentle biological injection rate to prevent overwriting gradient convergence
+            dW_gentle = dW_syn * 0.001
             for layer in self.model.layers:
                 layer.attractor.W_Q, layer.attractor.W_V = self.model.panini.rewire_synapses(
                     layer.attractor.W_Q,
                     layer.attractor.W_V,
-                    dW_syn
+                    dW_gentle
                 )
             panini_triggered = True
 
@@ -320,11 +384,17 @@ class SutraXTrainerNumPy:
             data_dict[f"layer_{l_idx}_W_mu_q"] = layer.attractor.W_mu_q
             data_dict[f"layer_{l_idx}_W_gates"] = layer.mrhc.W_gates
 
+        # Save AdamW optimizer moments
+        for k, arr in self.m.items():
+            data_dict[f"opt_m_{k}"] = arr
+        for k, arr in self.v.items():
+            data_dict[f"opt_v_{k}"] = arr
+
         np.savez_compressed(filepath, **data_dict)
         print(f"[*] Checkpoint cleanly serialized to {filepath}")
 
     def load_checkpoint(self, filepath: str):
-        """Loads and restores model weights and rule banks from .npz checkpoint."""
+        """Loads and restores model weights, rule banks, and optimizer moments from .npz checkpoint."""
         data = np.load(filepath)
         self.model.embedding = data["embedding"].astype(np.float32)
         self.model.lm_head = data["lm_head"].astype(np.float32)
@@ -347,5 +417,12 @@ class SutraXTrainerNumPy:
             layer.attractor.W_V = data[f"layer_{l_idx}_W_V"].astype(np.float32)
             layer.attractor.W_mu_q = data[f"layer_{l_idx}_W_mu_q"].astype(np.float32)
             layer.mrhc.W_gates = data[f"layer_{l_idx}_W_gates"].astype(np.float32)
+
+        # Restore AdamW optimizer moments if available in checkpoint
+        for k in data.files:
+            if k.startswith("opt_m_"):
+                self.m[k[len("opt_m_"):]] = data[k].astype(np.float32)
+            elif k.startswith("opt_v_"):
+                self.v[k[len("opt_v_"):]] = data[k].astype(np.float32)
 
         print(f"[*] Checkpoint restored cleanly from {filepath} (Restored Rules: {num_rules})")
