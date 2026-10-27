@@ -218,15 +218,21 @@ class SutraXGenerator:
         for _ in range(max_new_tokens):
             # Forward cognitive cycle: Liquid ODE + System-2 thinking + Badha mask
             logits, states, _ = self.model.forward_step(curr_token, states, apply_badha=True)
-            step_logits = logits[0]
+            step_logits = logits[0].copy()
 
-            # Sample next token with repetition penalty
+            # Suppress consecutive space (two spaces in a row is ungrammatical)
+            space_id = 36
+            if curr_token == space_id and space_id < len(step_logits):
+                step_logits[space_id] -= 5.0
+
+            # Sample next token with repetition penalty including prompt tail
+            recent = prompt_tokens[-8:] + generated_token_ids[-16:]
             next_token_id = self.sample_next_token(
                 step_logits,
                 temperature=temperature,
                 top_k=top_k,
                 top_p=top_p,
-                recent_tokens=generated_token_ids[-16:],
+                recent_tokens=recent,
                 repetition_penalty=repetition_penalty
             )
 
@@ -261,7 +267,12 @@ class SutraXGenerator:
         return accumulated_text
 
 
-def interactive_session(generator: SutraXGenerator, temperature: float = 0.7, max_tokens: int = 48):
+def interactive_session(
+    generator: SutraXGenerator,
+    temperature: float = 0.5,
+    max_tokens: int = 48,
+    repetition_penalty: float = 1.5
+):
     """
     Starts an interactive terminal conversation session with SUTRA-X v2.0.
     """
@@ -286,6 +297,7 @@ def interactive_session(generator: SutraXGenerator, temperature: float = 0.7, ma
                 prompt=formatted_prompt,
                 max_new_tokens=max_tokens,
                 temperature=temperature,
+                repetition_penalty=repetition_penalty,
                 stream=True,
                 echo_prompt=False
             )
@@ -303,11 +315,11 @@ def main():
     parser.add_argument("--prompt", type=str, default="", help="Input prompt text for completion")
     parser.add_argument("--interactive", action="store_true", help="Launch interactive chat session")
     parser.add_argument("--max-tokens", type=int, default=48, help="Maximum new tokens to generate")
-    parser.add_argument("--temperature", type=float, default=0.7, help="Sampling temperature (0.0 for argmax)")
+    parser.add_argument("--temperature", type=float, default=0.5, help="Sampling temperature (0.0 for argmax)")
     parser.add_argument("--top-k", type=int, default=40, help="Top-K candidate filtering")
     parser.add_argument("--top-p", type=float, default=0.9, help="Top-P nucleus filtering")
     parser.add_argument("--thinking-steps", type=int, default=4, help="System-2 recursive thinking cycles")
-    parser.add_argument("--repetition-penalty", type=float, default=1.2, help="Repetition penalty factor")
+    parser.add_argument("--repetition-penalty", type=float, default=1.5, help="Repetition penalty factor")
     parser.add_argument("--weights", type=str, default=DEFAULT_WEIGHTS_PATH, help="Path to weights checkpoint")
     parser.add_argument("--tokenizer", type=str, default=DEFAULT_TOKENIZER_PATH, help="Path to tokenizer dictionary")
 
