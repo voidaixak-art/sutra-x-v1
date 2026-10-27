@@ -1,0 +1,83 @@
+================================================================================
+SUTRA-X v2.0: OFFICIAL RESEARCH & BENCHMARK DATASET
+Bilingual (English + Sanskrit/Hindi), Mathematical, Logical, and Algorithmic Corpus
+================================================================================
+
+[SECTION 1: SUTRA-X ARCHITECTURAL MANIFESTO]
+SUTRA-X v2.0 (Self-Updating Transfinite Recursive Architecture) is a sovereign neuro-symbolic cognitive architecture.
+It eliminates the O(N^2) quadratic KV-cache bottleneck of Transformers by introducing Madhava-Ramanujan Holographic State Compression (MRHC).
+Continuous neural intuition is governed by the Pratibha Liquid Time-Constant Neural ODE core using fused semi-implicit Euler integration.
+Zero-hallucination formal verification is enforced at test-time by the Navya-Nyaya Epistemic Logic Gate via QR-orthonormal Avacchedaka delimiters.
+Autonomous architectural self-evolution is driven by the Paninian Ashtadhyayi Meta-Compiler, extracting abductive sutras via Singular Value Decomposition (SVD).
+The system minimizes Variational Free Energy under Karl Friston's Active Inference principle.
+
+[SECTION 2: NAVYA-NYAYA EPISTEMIC LOGIC & FORMAL ONTOLOGY]
+नव्य-न्याय दर्शन भारतीय तर्कशास्त्र की सर्वोच्च उपलब्धि है।
+गंगेश उपाध्याय द्वारा विरचित 'तत्वचिन्तामणि' नवya-न्याय का आधार ग्रन्थ है।
+ज्ञान के चार यथार्थ प्रमाण हैं: प्रत्यक्ष (Perception), अनुमान (Inference), उपमान (Comparison), और शब्द (Verbal Testimony)।
+अनुमिति प्रक्रिया में पाँच प्रमुख अंग (पञ्चावयव) होते हैं:
+1. प्रतिज्ञा: पर्वतो वह्निमान् (The mountain has fire).
+2. हेतु: धूमवत्त्वात् (Because it has smoke).
+3. उदाहरण: यो यो धूमवान् स स वह्निमान्, यथा महानसम् (Wherever there is smoke, there is fire, like in a kitchen).
+4. उपनय: तथा चायम् (And this mountain is likewise smoky).
+5. निगमन: तस्मात् तथा (Therefore it has fire).
+
+व्याप्ति (Invariable Concomitance): हेतोः साध्येन सह साहचर्यनियमः व्याप्तिः।
+अवच्छेदक (Delimiting Property): वह्नि-साध्यक-धूम-हेतुक-अनुमितौ अवच्छेदक-सम्बन्धः महत्त्वपूर्णः भवति।
+बाध (Contradiction / Badha): यदि प्रत्यक्ष प्रमाणेन वह्न्यभावः सिद्धः भवति (यथा जले वह्निः), तर्हि बाध-दोषः जायते।
+हेत्वाभास (Fallacies of Inference): सव्यभिचार, विरुद्ध, सत्प्रतिपक्ष, असिद्ध, और बाधित।
+
+[SECTION 3: PANINIAN COMPUTATIONAL LINGUISTICS & ASHTADHYAYI]
+महर्षि पाणिनि प्रणीत अष्टाध्यायी मानव इतिहास का प्रथम औपचारिक व्याकरणात्मक संकलन है।
+माहेश्वर सूत्राणि (Shiva Sutras) भाषा के मूल ध्वन्यात्मक तत्वों को कूटबद्ध करते हैं:
+1. अइउण् | 2. ऋऌक् | 3. एओङ् | 4. ऐऔच् |
+5. हयवरट् | 6. लण् | 7. ञमङणनम् | 8. झभञ् | 9. घढधष् |
+10. जबगडदश् | 11. खफछठथचटतव् | 12. कपय् | 13. शषसर् | 14. हल् ||
+
+प्रत्याहार (Algorithmic Compression): आदिरन्त्येन सहेता।
+यथा 'अच्' इत्युक्ते सर्वे स्वराः (Vowels: a, i, u, r, lr, e, o, ai, au) गृह्यन्ते।
+यथा 'हल्' इत्युक्ते सर्वे व्यञ्जनानि (Consonants) गृह्यन्ते।
+अतिदेश (Inheritance and Meta-Rules): स्थानिवदादेशोऽनल्विधौ।
+पाणिनि व्याकरण में नियम-प्राथमिकता का गणितीय क्रम: विप्रतिषेधे परं कार्यम्।
+
+[SECTION 4: MADHAVA-RAMANUJAN MATHEMATICS & CONTINUED FRACTIONS]
+Madhava of Sangamagrama discovered infinite power series expansions centuries before European calculus:
+Madhava series for sine:
+sin(x) = x - x^3 / 3! + x^5 / 5! - x^7 / 7! + ...
+Madhava-Leibniz series for pi:
+pi / 4 = 1 - 1/3 + 1/5 - 1/7 + 1/9 - ...
+pi = 4 * sum_{k=0}^{infinity} (-1)^k / (2*k + 1)
+
+Srinivasa Ramanujan formulated modular equations, mock theta functions, and continuous fractions of transfinite depth:
+Ramanujan continued fraction:
+R(q) = q^(1/5) / (1 + q / (1 + q^2 / (1 + q^3 / (1 + ...))))
+Matrix Resolvent Operator (Pade-Neumann Approximation):
+Given memory matrix M in R^{d x d}, the depth-3 rational resolvent is:
+M_hat = M / ( ||M||_F + 1 )
+Psi_inv(M) = I_d - M_hat + M_hat^2
+Euler's identity binds the five fundamental mathematical constants:
+e^(i * pi) + 1 = 0
+
+[SECTION 5: CONTINUOUS TIME DYNAMICS & ACTIVE INFERENCE]
+The continuous-time liquid neural state h(t) evolves under the differential law:
+dh(t)/dt = -[ 1 / tau(x_t) + |g(x_t, h(t))| ] * h(t) + g(x_t, h(t)) * A_syn
+Using the fused semi-implicit Euler integration:
+h_t = [ h_{t-1} + dt * (g_t * A_syn) ] / [ 1 + dt * (1 / tau_t + |g_t|) ]
+
+Karl Friston's Free Energy Principle states that an adaptive agent minimizes its surprise:
+F_t = D_KL( q(s_t) || p(s_t) ) - E_q[ ln p(o_t | s_t) ]
+When both recognition posterior q(s_t) and prior p(s_t) are Gaussian:
+D_KL( N(mu_q, Sigma_q) || N(mu_p, Sigma_p) ) = 0.5 * [ tr(Sigma_p^{-1} Sigma_q) + (mu_p - mu_q)^T Sigma_p^{-1} (mu_p - mu_q) - d + ln( det(Sigma_p) / det(Sigma_q) ) ]
+
+[SECTION 6: CODE & SYMBOLIC ALGORITHMIC SPECIFICATIONS]
+```python
+def active_inference_step(prior_mu, prior_sigma, obs_x, hidden_state):
+    # System-2 recursive attractor minimization
+    error = prior_mu - hidden_state
+    precision = 1.0 / (prior_sigma + 1e-6)
+    delta_h = precision * error
+    return hidden_state + 0.1 * delta_h
+```
+Constants test: c = 299792458 m/s, h_bar = 1.054571817e-34 J*s, G = 6.67430e-11 m^3/(kg*s^2).
+Special symbols test: alpha, beta, gamma, delta, epsilon, zeta, eta, theta, iota, kappa, lambda, mu, nu, xi, omicron, pi, rho, sigma, tau, upsilon, phi, chi, psi, omega.
+================================================================================

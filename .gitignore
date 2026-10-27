@@ -1,1 +1,7 @@
-/target
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+*.json
+!data/*.txt

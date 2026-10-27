@@ -1,0 +1,277 @@
+"""
+================================================================================
+SUTRA-X v2.0: MASTER BYTE-LEVEL REGEX BPE TOKENIZER (GATEWAY ENGINE)
+State-of-the-art 100% Scratch Tokenizer for SUTRA-X Neuro-Symbolic Intelligence
+================================================================================
+Founder & Sovereign Authority: Akash Ji
+Design Standard: GPT-4 / LLaMA-3 Style Regex Byte-Level BPE (Zero External Crates)
+Language: Python 3.10+ (Standard Library: re, json, collections)
+================================================================================
+Key Properties:
+1. 100% Lossless Round-Trip Guarantee: decode(encode(x)) == x
+2. Zero Out-of-Vocabulary (OOV): Any UTF-8 byte sequence is perfectly represented.
+3. Indic & Math Optimized: Dedicated preservation of Devanagari, numbers, and symbols.
+4. Autonomous Scratch Training: Learns vocab directly from raw corpus in seconds.
+================================================================================
+"""
+
+import re
+import json
+import os
+import sys
+from typing import List, Dict, Tuple, Optional
+
+# Ensure clean UTF-8 console output on Windows
+if hasattr(sys.stdout, "reconfigure"):
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
+        sys.stderr.reconfigure(encoding="utf-8", errors="backslashreplace")
+    except Exception:
+        pass
+
+
+# Special Control Token Identifiers
+SPECIAL_TOKENS = {
+    "<pad>": 0,
+    "<s>": 1,
+    "</s>": 2,
+    "<unk>": 3,
+}
+NUM_SPECIAL = len(SPECIAL_TOKENS)  # 4 special tokens
+
+
+# GPT-4 / LLaMA-3 style splitting regex adapted for Python re module
+# Preserves words, contractions, numbers in 1-3 digit chunks, punctuation, and whitespace
+SPLIT_PATTERN = re.compile(
+    r"""'s|'t|'re|'ve|'m|'ll|'d"""                     # Contractions
+    r"""|[^\r\n\s\d\w]?[^\r\n\s\d\W]+"""              # Words (Unicode letters: English, Hindi, etc.)
+    r"""|\d{1,3}"""                                    # Numbers (1-3 digit blocks for arithmetic safety)
+    r"""| ?[^\s\w\d]+[\r\n]*"""                        # Punctuation
+    r"""|\s*[\r\n]+"""                                # Line breaks
+    r"""|\s+(?!\S)"""                                  # Trailing whitespace
+    r"""|\s+""",                                       # Remaining spaces
+    re.UNICODE
+)
+
+
+class SutraXTokenizer:
+    """
+    Sovereign Byte-Level Regex-Grounded BPE Tokenizer for SUTRA-X v2.0.
+    100% Scratch-built with zero third-party dependencies.
+    """
+
+    def __init__(self, vocab_size: int = 2048):
+        self.vocab_size = vocab_size
+        self.merges: Dict[Tuple[int, int], int] = {}     # (id_a, id_b) -> new_id
+        self.vocab: Dict[int, bytes] = {}                 # id -> raw bytes
+        self.special_tokens: Dict[str, int] = SPECIAL_TOKENS.copy()
+        self.special_tokens_inv: Dict[int, str] = {v: k for k, v in self.special_tokens.items()}
+        self._init_base_vocab()
+
+    def _init_base_vocab(self):
+        """Initializes the base vocabulary with 4 special tokens and 256 raw UTF-8 bytes."""
+        self.vocab.clear()
+        # IDs 0..3: Special tokens
+        for name, idx in self.special_tokens.items():
+            self.vocab[idx] = name.encode("utf-8")
+
+        # IDs 4..259: 256 raw UTF-8 byte values (0 to 255)
+        for b in range(256):
+            self.vocab[NUM_SPECIAL + b] = bytes([b])
+
+    @property
+    def base_vocab_size(self) -> int:
+        """Base vocabulary size before merges: 4 special + 256 bytes = 260."""
+        return NUM_SPECIAL + 256
+
+    def train(self, text: str, target_vocab_size: Optional[int] = None, verbose: bool = True):
+        """
+        Learns BPE merges from raw text corpus autonomously.
+        Target vocabulary size defaults to self.vocab_size.
+        """
+        if target_vocab_size is not None:
+            self.vocab_size = target_vocab_size
+
+        assert self.vocab_size >= self.base_vocab_size, (
+            f"Target vocab_size ({self.vocab_size}) must be >= base size ({self.base_vocab_size})"
+        )
+
+        num_merges = self.vocab_size - self.base_vocab_size
+        self._init_base_vocab()
+        self.merges.clear()
+
+        if verbose:
+            print(f"[*] SUTRA-X Tokenizer Training: Target Vocab = {self.vocab_size} ({num_merges} merges)")
+
+        # Step 1: Pre-tokenize text using the regex pattern into semantic chunks
+        chunks = SPLIT_PATTERN.findall(text)
+        if not chunks:
+            chunks = [text]
+
+        # Step 2: Convert each chunk into initial byte IDs (offset by NUM_SPECIAL)
+        chunk_ids: List[List[int]] = []
+        for ch in chunks:
+            raw_bytes = ch.encode("utf-8")
+            chunk_ids.append([NUM_SPECIAL + b for b in raw_bytes])
+
+        # Step 3: Iteratively find and merge the most frequent adjacent pair
+        for step in range(num_merges):
+            pair_counts: Dict[Tuple[int, int], int] = {}
+            for ids in chunk_ids:
+                for i in range(len(ids) - 1):
+                    pair = (ids[i], ids[i + 1])
+                    pair_counts[pair] = pair_counts.get(pair, 0) + 1
+
+            if not pair_counts:
+                if verbose:
+                    print(f"[*] No more mergeable pairs found at step {step}. Training stopped early.")
+                break
+
+            # Find most frequent pair
+            best_pair = max(pair_counts, key=pair_counts.get)
+            if pair_counts[best_pair] < 1:
+                break
+
+            new_id = self.base_vocab_size + step
+            self.merges[best_pair] = new_id
+            self.vocab[new_id] = self.vocab[best_pair[0]] + self.vocab[best_pair[1]]
+
+            # Apply merge across all chunk representations
+            new_chunk_ids: List[List[int]] = []
+            for ids in chunk_ids:
+                new_ids = []
+                i = 0
+                while i < len(ids):
+                    if i < len(ids) - 1 and (ids[i], ids[i + 1]) == best_pair:
+                        new_ids.append(new_id)
+                        i += 2
+                    else:
+                        new_ids.append(ids[i])
+                        i += 1
+                new_chunk_ids.append(new_ids)
+            chunk_ids = new_chunk_ids
+
+            if verbose and (step + 1) % max(1, (num_merges // 5)) == 0:
+                print(f"    -> Step {step + 1}/{num_merges} merged: {best_pair} => ID {new_id} "
+                      f"(Frequency: {pair_counts[best_pair]})")
+
+        if verbose:
+            print(f"[SUCCESS] Tokenizer trained successfully! Final Vocab Size: {len(self.vocab)}")
+
+    def _encode_chunk(self, chunk_bytes: bytes) -> List[int]:
+        """Encodes a single regex chunk into token IDs using learned BPE merges."""
+        ids = [NUM_SPECIAL + b for b in chunk_bytes]
+        if len(ids) < 2:
+            return ids
+
+        while len(ids) >= 2:
+            # Find all available pairs in current sequence that exist in learned merges
+            pairs = [(ids[i], ids[i + 1]) for i in range(len(ids) - 1)]
+            # Find the pair with the earliest/highest-priority learned merge index
+            eligible = [p for p in pairs if p in self.merges]
+            if not eligible:
+                break
+
+            best_pair = min(eligible, key=lambda p: self.merges[p])
+            new_id = self.merges[best_pair]
+
+            new_ids = []
+            i = 0
+            while i < len(ids):
+                if i < len(ids) - 1 and (ids[i], ids[i + 1]) == best_pair:
+                    new_ids.append(new_id)
+                    i += 2
+                else:
+                    new_ids.append(ids[i])
+                    i += 1
+            ids = new_ids
+
+        return ids
+
+    def encode(self, text: str, add_special_tokens: bool = False) -> List[int]:
+        """
+        Converts natural human language text into a sequence of token IDs.
+        Guarantees 100% loss-free representation of any UTF-8 input.
+        """
+        if not text:
+            return []
+
+        chunks = SPLIT_PATTERN.findall(text)
+        if not chunks:
+            chunks = [text]
+
+        tokens: List[int] = []
+        if add_special_tokens:
+            tokens.append(self.special_tokens["<s>"])
+
+        for ch in chunks:
+            raw_bytes = ch.encode("utf-8")
+            tokens.extend(self._encode_chunk(raw_bytes))
+
+        if add_special_tokens:
+            tokens.append(self.special_tokens["</s>"])
+
+        return tokens
+
+    def decode(self, token_ids: List[int], skip_special_tokens: bool = True) -> str:
+        """
+        Converts token IDs back into natural human text.
+        Guarantees exact byte-level reconstruction: decode(encode(x)) == x.
+        """
+        if not token_ids:
+            return ""
+
+        byte_parts: List[bytes] = []
+        for tid in token_ids:
+            if tid in self.special_tokens_inv:
+                if not skip_special_tokens:
+                    byte_parts.append(self.vocab[tid])
+                continue
+
+            if tid in self.vocab:
+                byte_parts.append(self.vocab[tid])
+            elif NUM_SPECIAL <= tid < NUM_SPECIAL + 256:
+                byte_parts.append(bytes([tid - NUM_SPECIAL]))
+            else:
+                # Safe fallback
+                pass
+
+        full_bytes = b"".join(byte_parts)
+        return full_bytes.decode("utf-8", errors="replace")
+
+    def save(self, filepath: str):
+        """Serializes tokenizer vocabulary and BPE merges to a clean JSON file."""
+        data = {
+            "vocab_size": self.vocab_size,
+            "special_tokens": self.special_tokens,
+            "merges": [
+                {"pair": list(pair), "id": idx}
+                for pair, idx in self.merges.items()
+            ],
+            "vocab": {
+                str(idx): list(b_val)
+                for idx, b_val in self.vocab.items()
+            }
+        }
+        with open(filepath, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+        print(f"[*] Tokenizer serialized cleanly to {filepath}")
+
+    def load(self, filepath: str):
+        """Loads vocabulary and BPE merges from a saved JSON file."""
+        with open(filepath, "r", encoding="utf-8") as f:
+            data = json.load(f)
+
+        self.vocab_size = data["vocab_size"]
+        self.special_tokens = data["special_tokens"]
+        self.special_tokens_inv = {v: k for k, v in self.special_tokens.items()}
+
+        self.merges = {
+            tuple(item["pair"]): item["id"]
+            for item in data["merges"]
+        }
+        self.vocab = {
+            int(idx): bytes(b_list)
+            for idx, b_list in data["vocab"].items()
+        }
+        print(f"[*] Tokenizer loaded cleanly from {filepath} (Vocab: {len(self.vocab)})")
