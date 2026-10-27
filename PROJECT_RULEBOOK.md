@@ -37,7 +37,7 @@
 
 ---
 
-## 4. The 11-File Architecture Sequence
+## 4. The 12-File Architecture Sequence
 ```text
 1. config.py            -> Dimensions, Hyperparameters, Constants
 2. tokenizer.py         -> Scratch BPE Tokenizer Trainer (encode/decode)
@@ -49,5 +49,6 @@
 8. paninian_svd.py      -> Module 6: Abductive Sutra SVD & Synaptogenesis
 9. model.py             -> Unified SUTRA-X v2.0 Neural Engine
 10. trainer.py          -> Backpropagation & Active Inference Training Engine
-11. main.py             -> Master CLI (--train / --chat)
+11. main.py             -> Master Pipeline Orchestrator (--train, --eval, --test)
+12. generate.py         -> Dedicated Standalone Inference & Interactive Generator
 ```
