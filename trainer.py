@@ -273,15 +273,18 @@ class SutraXTrainerNumPy:
         if self.step_count > self.warmup_steps and d_kl > adaptive_threshold:
             residual = mu_q - mu_p
             R_sutra, dW_syn, rank, top_sv = self.model.panini.synthesize_sutra(residual, self.model.nyaya.Pi_v)
+            # Level 2 (Epistemic Learning): Safely ingest discovered invariant into Nyaya Rule Bank
             self.model.nyaya.add_rule(R_sutra)
-            # Gentle biological injection rate to prevent overwriting gradient convergence
-            dW_gentle = dW_syn * 0.001
-            for layer in self.model.layers:
-                layer.attractor.W_Q, layer.attractor.W_V = self.model.panini.rewire_synapses(
-                    layer.attractor.W_Q,
-                    layer.attractor.W_V,
-                    dW_gentle
-                )
+
+            # Optional physical weight rewiring (off by default during gradient training to maintain AdamW stability)
+            if getattr(self, "rewire_attention_in_training", False):
+                dW_gentle = dW_syn * 0.0001
+                for layer in self.model.layers:
+                    layer.attractor.W_Q, layer.attractor.W_V = self.model.panini.rewire_synapses(
+                        layer.attractor.W_Q,
+                        layer.attractor.W_V,
+                        dW_gentle
+                    )
             panini_triggered = True
 
         self.step_count += 1
