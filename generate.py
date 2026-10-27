@@ -220,10 +220,12 @@ class SutraXGenerator:
             logits, states, _ = self.model.forward_step(curr_token, states, apply_badha=True)
             step_logits = logits[0].copy()
 
-            # Suppress consecutive space (two spaces in a row is ungrammatical)
-            space_id = 36
-            if curr_token == space_id and space_id < len(step_logits):
-                step_logits[space_id] -= 5.0
+            # Universal presence penalty: penalize consecutive repetition of ANY token uniformly
+            if 0 <= curr_token < len(step_logits):
+                if step_logits[curr_token] > 0:
+                    step_logits[curr_token] /= 1.8
+                else:
+                    step_logits[curr_token] *= 1.8
 
             # Sample next token with repetition penalty including prompt tail
             recent = prompt_tokens[-8:] + generated_token_ids[-16:]
