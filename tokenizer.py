@@ -84,6 +84,22 @@ class SutraXTokenizer:
         """Base vocabulary size before merges: 4 special + 256 bytes = 260."""
         return NUM_SPECIAL + 256
 
+    @property
+    def pad_id(self) -> int:
+        return self.special_tokens["<pad>"]
+
+    @property
+    def bos_id(self) -> int:
+        return self.special_tokens["<s>"]
+
+    @property
+    def eos_id(self) -> int:
+        return self.special_tokens["</s>"]
+
+    @property
+    def unk_id(self) -> int:
+        return self.special_tokens["<unk>"]
+
     def train(self, text: str, target_vocab_size: Optional[int] = None, verbose: bool = True):
         """
         Learns BPE merges from raw text corpus autonomously.
@@ -212,6 +228,25 @@ class SutraXTokenizer:
             tokens.append(self.special_tokens["</s>"])
 
         return tokens
+
+    def encode_batch(
+        self,
+        texts: List[str],
+        max_len: Optional[int] = None,
+        pad_to_max: bool = False,
+        add_special_tokens: bool = False
+    ) -> List[List[int]]:
+        """
+        Encodes a list of natural texts into token ID sequences with optional padding.
+        """
+        batch = [self.encode(t, add_special_tokens=add_special_tokens) for t in texts]
+        if max_len is not None:
+            batch = [seq[:max_len] for seq in batch]
+        if pad_to_max:
+            target_len = max_len if max_len is not None else max((len(s) for s in batch), default=0)
+            pad_val = self.pad_id
+            batch = [seq + [pad_val] * (target_len - len(seq)) for seq in batch]
+        return batch
 
     def decode(self, token_ids: List[int], skip_special_tokens: bool = True) -> str:
         """

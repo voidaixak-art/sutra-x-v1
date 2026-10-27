@@ -87,6 +87,15 @@ def test_tokenizer_against_dataset():
     assert tok2.decode(tok2.encode(eval_prompt)) == eval_prompt, "Loaded tokenizer failed roundtrip!"
     print(f"[*] Serialization & Deserialization verified from {save_path}.")
 
+    # Special tokens and batch encoding test
+    assert tok.pad_id == 0 and tok.bos_id == 1 and tok.eos_id == 2 and tok.unk_id == 3
+    batch_in = ["सूत्र", "SUTRA-X v2.0"]
+    batch_out = tok.encode_batch(batch_in, max_len=10, pad_to_max=True)
+    assert len(batch_out) == 2
+    assert len(batch_out[0]) == 10 and len(batch_out[1]) == 10
+    assert batch_out[0][-1] == tok.pad_id, "Padding failed!"
+    print(f"[*] Special Token IDs & Batch Encoding with Padding verified.")
+
     # Clean up test artifact
     if os.path.exists(save_path):
         os.remove(save_path)
