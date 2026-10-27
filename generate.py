@@ -246,7 +246,7 @@ class SutraXGenerator:
                     print(chunk, end="", flush=True)
 
             # Stop if model starts generating a new turn
-            if "\n[" in accumulated_text or "[Akash Ji]" in accumulated_text:
+            if "\nUser:" in accumulated_text or "\n[" in accumulated_text or "[Akash Ji]" in accumulated_text:
                 break
 
         final_chunk = decoder.decode(b"", final=True)
@@ -280,7 +280,7 @@ def interactive_session(generator: SutraXGenerator, temperature: float = 0.7, ma
                 break
 
             # Format matching master conversation dataset pattern
-            formatted_prompt = f"[Akash Ji] > {user_input}\n[SUTRA-X]  > "
+            formatted_prompt = f"User: {user_input}\nSUTRA-X: "
             print("[SUTRA-X]  > ", end="", flush=True)
             generator.generate(
                 prompt=formatted_prompt,
