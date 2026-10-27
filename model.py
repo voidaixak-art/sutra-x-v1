@@ -267,14 +267,16 @@ class SutraXModelNumPy:
         self,
         token_ids: np.ndarray,
         initial_states: Optional[List[Dict[str, Any]]] = None,
-        apply_badha: bool = True
-    ) -> Tuple[np.ndarray, List[Dict[str, Any]]]:
+        apply_badha: bool = True,
+        return_hidden: bool = False
+    ) -> Union[Tuple[np.ndarray, List[Dict[str, Any]]], Tuple[np.ndarray, List[Dict[str, Any]], np.ndarray]]:
         """
         Processes a full sequence of token IDs of shape (Batch, SeqLen).
 
         Returns:
             all_logits: Logits over sequence (Batch, SeqLen, VocabSize)
             final_states: Final layer states
+            all_hidden (optional): Final layer representations (Batch, SeqLen, Dim)
         """
         if token_ids.ndim == 1:
             token_ids = token_ids[np.newaxis, :]
@@ -283,12 +285,18 @@ class SutraXModelNumPy:
         states = initial_states or self.init_model_state(B)
 
         seq_logits = []
+        seq_hidden = []
         for t in range(T):
             step_tokens = token_ids[:, t]
-            logits_t, states, _ = self.forward_step(step_tokens, states, apply_badha=apply_badha)
+            logits_t, states, diag = self.forward_step(step_tokens, states, apply_badha=apply_badha)
             seq_logits.append(logits_t)
+            if return_hidden:
+                seq_hidden.append(diag["final_representation"])
 
         all_logits = np.stack(seq_logits, axis=1)  # (B, T, V)
+        if return_hidden:
+            all_hidden = np.stack(seq_hidden, axis=1)  # (B, T, d)
+            return all_logits, states, all_hidden
         return all_logits, states
 
     def evaluate_active_inference(
