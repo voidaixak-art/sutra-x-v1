@@ -120,11 +120,12 @@ def train_pipeline(
     data_path: str = DEFAULT_DATA_PATH,
     weights_path: str = DEFAULT_WEIGHTS_PATH,
     tokenizer_path: str = DEFAULT_TOKENIZER_PATH,
-    vocab_size: int = 384,
+    vocab_size: int = 1024,
     epochs: int = 5,
     learning_rate: float = 1e-3,
     seq_len: int = 32,
-    batch_size: int = 4
+    batch_size: int = 4,
+    max_steps_per_epoch: Optional[int] = None
 ):
     """
     Executes the end-to-end training pipeline:
@@ -169,7 +170,7 @@ def train_pipeline(
 
     # Step 4: Training Engine Execution
     trainer = SutraXTrainerNumPy(model, learning_rate=learning_rate)
-    trainer.fit(dataset, epochs=epochs, max_steps_per_epoch=20, verbose=True)
+    trainer.fit(dataset, epochs=epochs, max_steps_per_epoch=max_steps_per_epoch, verbose=True)
 
     # Step 5: Save Weights Checkpoint
     trainer.save_checkpoint(weights_path)
@@ -279,9 +280,10 @@ def main():
 
     parser.add_argument("--epochs", type=int, default=5, help="Number of training epochs")
     parser.add_argument("--lr", type=float, default=1e-3, help="Optimization learning rate")
-    parser.add_argument("--vocab-size", type=int, default=384, help="Target vocabulary capacity")
+    parser.add_argument("--vocab-size", type=int, default=1024, help="Target vocabulary capacity")
     parser.add_argument("--seq-len", type=int, default=32, help="Sequence context length")
     parser.add_argument("--batch-size", type=int, default=4, help="Batch size")
+    parser.add_argument("--max-steps", type=int, default=None, help="Maximum training steps per epoch")
 
     args = parser.parse_args()
 
@@ -298,7 +300,8 @@ def main():
             epochs=args.epochs,
             learning_rate=args.lr,
             seq_len=args.seq_len,
-            batch_size=args.batch_size
+            batch_size=args.batch_size,
+            max_steps_per_epoch=args.max_steps
         )
         sys.exit(0)
 
