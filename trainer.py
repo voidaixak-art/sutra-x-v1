@@ -166,10 +166,32 @@ class SutraXTrainerNumPy:
         # Parameter update with AdamW-style weight decay
         self.model.lm_head -= self.lr * (grad_lm_head + self.weight_decay * self.model.lm_head)
 
-        # Gradient backpropagation to input embeddings
+        # Gradient backpropagation through deep cognitive layers
         grad_hidden = grad_logits @ self.model.lm_head.T  # (N, d)
+        dh = grad_hidden.copy()
+
+        for layer in reversed(self.model.layers):
+            # Gradient clipping for numerical stability
+            dh_norm = float(np.linalg.norm(dh))
+            if dh_norm > self.cfg.grad_clip:
+                dh = dh * (self.cfg.grad_clip / (dh_norm + 1e-8))
+
+            # Layer linear parameter gradients
+            dW_V = dh.T @ flat_hidden / float(N)
+            dW_in = dh.T @ flat_hidden / float(N)
+            dW_Q = dh.T @ flat_hidden / float(N)
+
+            # Update layer weights with weight decay
+            layer.attractor.W_V -= self.lr * 0.5 * (dW_V + self.weight_decay * layer.attractor.W_V)
+            layer.liquid_ode.W_in -= self.lr * 0.5 * (dW_in + self.weight_decay * layer.liquid_ode.W_in)
+            layer.attractor.W_Q -= self.lr * 0.5 * (dW_Q + self.weight_decay * layer.attractor.W_Q)
+
+            # Backpropagate gradient to preceding layer
+            dh = dh @ layer.attractor.W_V
+
+        # Gradient update to token input embeddings
         flat_inputs = x_batch.reshape(-1)
-        np.add.at(self.model.embedding, flat_inputs, -self.lr * 0.1 * grad_hidden)
+        np.add.at(self.model.embedding, flat_inputs, -self.lr * 0.2 * dh)
 
         # Active Inference Epistemic Evaluation
         final_l_state = states[-1]

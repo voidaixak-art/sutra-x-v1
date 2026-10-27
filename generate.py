@@ -125,6 +125,18 @@ class SutraXGenerator:
                     else:
                         l_scaled[tok_id] *= repetition_penalty
 
+        # Mask out orphan UTF-8 continuation bytes (128-191) and unprintable control bytes on full vocabulary
+        if len(l_scaled) >= 260:
+            for b in range(128, 192):
+                tid = 4 + b
+                if 0 <= tid < len(l_scaled):
+                    l_scaled[tid] = -1e9
+            for b in range(32):
+                if b not in (9, 10, 13):
+                    tid = 4 + b
+                    if 0 <= tid < len(l_scaled):
+                        l_scaled[tid] = -1e9
+
         if temperature <= 1e-4:
             return int(np.argmax(l_scaled))
 

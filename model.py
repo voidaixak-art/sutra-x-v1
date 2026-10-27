@@ -222,10 +222,13 @@ class SutraXModelNumPy:
             diagnostics: Step execution diagnostics
         """
         # Step 1: Input Embedding Lookup
+        E_rows = self.embedding.shape[0]
         if isinstance(token_id_or_vector, (int, np.integer)):
-            x = self.embedding[token_id_or_vector:token_id_or_vector + 1]  # (1, d)
+            idx = max(0, min(int(token_id_or_vector), E_rows - 1))
+            x = self.embedding[idx:idx + 1]  # (1, d)
         elif isinstance(token_id_or_vector, np.ndarray) and token_id_or_vector.ndim == 1 and token_id_or_vector.dtype in (np.int32, np.int64):
-            x = self.embedding[token_id_or_vector]                         # (B, d)
+            indices = np.clip(token_id_or_vector, 0, E_rows - 1)
+            x = self.embedding[indices]                                     # (B, d)
         elif isinstance(token_id_or_vector, np.ndarray) and token_id_or_vector.ndim == 2:
             x = token_id_or_vector                                         # (B, d)
         else:
