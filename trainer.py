@@ -238,10 +238,12 @@ class SutraXTrainerNumPy:
         dataset: SutraXDataset,
         epochs: int = 5,
         max_steps_per_epoch: Optional[int] = None,
-        verbose: bool = True
+        verbose: bool = True,
+        checkpoint_path: Optional[str] = None
     ) -> List[Dict[str, float]]:
         """
         Executes full training across multiple epochs on the dataset.
+        Saves checkpoint incrementally after each epoch if checkpoint_path is provided.
         """
         start_time = time.time()
         if verbose:
@@ -278,6 +280,10 @@ class SutraXTrainerNumPy:
                 "synaptogenesis_events": synaptogenesis_count
             }
             epoch_metrics.append(ep_summary)
+
+            # Auto-save checkpoint at each epoch
+            if checkpoint_path:
+                self.save_checkpoint(checkpoint_path)
 
             if verbose:
                 elapsed = time.time() - start_time

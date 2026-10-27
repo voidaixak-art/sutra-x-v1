@@ -136,6 +136,10 @@ class SutraXGenerator:
                     tid = 4 + b
                     if 0 <= tid < len(l_scaled):
                         l_scaled[tid] = -1e9
+            # Also mask 127 (DEL) and non-breaking space / orphan bytes
+            tid_del = 4 + 127
+            if 0 <= tid_del < len(l_scaled):
+                l_scaled[tid_del] = -1e9
 
         if temperature <= 1e-4:
             return int(np.argmax(l_scaled))
@@ -185,7 +189,8 @@ class SutraXGenerator:
         top_k: int = 40,
         top_p: float = 0.9,
         repetition_penalty: float = 1.15,
-        stream: bool = True
+        stream: bool = True,
+        echo_prompt: bool = True
     ) -> str:
         """
         Autoregressively generates text continuation from a human natural prompt.
@@ -195,7 +200,7 @@ class SutraXGenerator:
         if not prompt_tokens:
             prompt_tokens = [self.tokenizer.bos_id]
 
-        if stream:
+        if stream and echo_prompt:
             print(prompt, end="", flush=True)
 
         states = self.model.init_model_state(batch_size=1)
@@ -240,6 +245,10 @@ class SutraXGenerator:
                 if stream:
                     print(chunk, end="", flush=True)
 
+            # Stop if model starts generating a new turn
+            if "\n[" in accumulated_text or "[Akash Ji]" in accumulated_text:
+                break
+
         final_chunk = decoder.decode(b"", final=True)
         if final_chunk:
             accumulated_text += final_chunk
@@ -270,12 +279,15 @@ def interactive_session(generator: SutraXGenerator, temperature: float = 0.7, ma
                 print("\n[*] Exiting SUTRA-X session. Dhanyawad Akash Ji!")
                 break
 
+            # Format matching master conversation dataset pattern
+            formatted_prompt = f"[Akash Ji] > {user_input}\n[SUTRA-X]  > "
             print("[SUTRA-X]  > ", end="", flush=True)
             generator.generate(
-                prompt=user_input,
+                prompt=formatted_prompt,
                 max_new_tokens=max_tokens,
                 temperature=temperature,
-                stream=True
+                stream=True,
+                echo_prompt=False
             )
         except (KeyboardInterrupt, EOFError):
             print("\n[*] Session terminated.")

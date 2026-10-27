@@ -125,7 +125,8 @@ def train_pipeline(
     learning_rate: float = 1e-3,
     seq_len: int = 32,
     batch_size: int = 4,
-    max_steps_per_epoch: Optional[int] = None
+    max_steps_per_epoch: Optional[int] = None,
+    resume: bool = False
 ):
     """
     Executes the end-to-end training pipeline:
@@ -170,7 +171,16 @@ def train_pipeline(
 
     # Step 4: Training Engine Execution
     trainer = SutraXTrainerNumPy(model, learning_rate=learning_rate)
-    trainer.fit(dataset, epochs=epochs, max_steps_per_epoch=max_steps_per_epoch, verbose=True)
+    if resume and os.path.exists(weights_path):
+        print(f"[*] Resuming optimization from existing checkpoint: {weights_path}")
+        trainer.load_checkpoint(weights_path)
+    trainer.fit(
+        dataset,
+        epochs=epochs,
+        max_steps_per_epoch=max_steps_per_epoch,
+        verbose=True,
+        checkpoint_path=weights_path
+    )
 
     # Step 5: Save Weights Checkpoint
     trainer.save_checkpoint(weights_path)
@@ -284,6 +294,7 @@ def main():
     parser.add_argument("--seq-len", type=int, default=32, help="Sequence context length")
     parser.add_argument("--batch-size", type=int, default=4, help="Batch size")
     parser.add_argument("--max-steps", type=int, default=None, help="Maximum training steps per epoch")
+    parser.add_argument("--resume", action="store_true", help="Resume optimization from existing checkpoint")
 
     args = parser.parse_args()
 
@@ -301,7 +312,8 @@ def main():
             learning_rate=args.lr,
             seq_len=args.seq_len,
             batch_size=args.batch_size,
-            max_steps_per_epoch=args.max_steps
+            max_steps_per_epoch=args.max_steps,
+            resume=args.resume
         )
         sys.exit(0)
 
