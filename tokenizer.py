@@ -248,6 +248,16 @@ class SutraXTokenizer:
             batch = [seq + [pad_val] * (target_len - len(seq)) for seq in batch]
         return batch
 
+    def token_to_bytes(self, tid: int, skip_special_tokens: bool = True) -> bytes:
+        """Returns the raw byte representation of a single token ID."""
+        if tid in self.special_tokens_inv:
+            return b"" if skip_special_tokens else self.vocab.get(tid, b"")
+        if tid in self.vocab:
+            return self.vocab[tid]
+        if NUM_SPECIAL <= tid < NUM_SPECIAL + 256:
+            return bytes([tid - NUM_SPECIAL])
+        return b""
+
     def decode(self, token_ids: List[int], skip_special_tokens: bool = True) -> str:
         """
         Converts token IDs back into natural human text.
@@ -256,21 +266,7 @@ class SutraXTokenizer:
         if not token_ids:
             return ""
 
-        byte_parts: List[bytes] = []
-        for tid in token_ids:
-            if tid in self.special_tokens_inv:
-                if not skip_special_tokens:
-                    byte_parts.append(self.vocab[tid])
-                continue
-
-            if tid in self.vocab:
-                byte_parts.append(self.vocab[tid])
-            elif NUM_SPECIAL <= tid < NUM_SPECIAL + 256:
-                byte_parts.append(bytes([tid - NUM_SPECIAL]))
-            else:
-                # Safe fallback
-                pass
-
+        byte_parts = [self.token_to_bytes(tid, skip_special_tokens=skip_special_tokens) for tid in token_ids]
         full_bytes = b"".join(byte_parts)
         return full_bytes.decode("utf-8", errors="replace")
 

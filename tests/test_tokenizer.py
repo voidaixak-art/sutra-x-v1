@@ -76,7 +76,7 @@ def test_tokenizer_against_dataset():
     assert all_passed, "Some round-trip tests failed!"
 
     # Serialization test
-    save_path = os.path.join(PROJECT_ROOT, "data", "sutra_tokenizer.json")
+    save_path = os.path.join(PROJECT_ROOT, "data", "temp_test_tokenizer.json")
     tok.save(save_path)
 
     tok2 = SutraXTokenizer()
@@ -96,7 +96,7 @@ def test_tokenizer_against_dataset():
     assert batch_out[0][-1] == tok.pad_id, "Padding failed!"
     print(f"[*] Special Token IDs & Batch Encoding with Padding verified.")
 
-    # Clean up test artifact
+    # Clean up temporary test artifact
     if os.path.exists(save_path):
         os.remove(save_path)
 

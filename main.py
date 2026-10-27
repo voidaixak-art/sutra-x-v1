@@ -66,16 +66,18 @@ def run_tests() -> bool:
         ("test_active_inference.py", "Module 5: Active Inference Free Energy (F_t)"),
         ("test_paninian_svd.py", "Module 6: Paninian SVD Synaptogenesis Engine"),
         ("test_model.py", "Unified SUTRA-X Cognitive Neural Engine Stack"),
-        ("test_trainer.py", "Sovereign Scratch Training & Lossless Checkpoint")
+        ("test_trainer.py", "Sovereign Scratch Training & Lossless Checkpoint"),
+        ("test_generator.py", "Module 12: Standalone Inference & Generator Engine")
     ]
 
     all_passed = True
     start_all = time.time()
+    n_tests = len(test_files)
 
     for idx, (filename, description) in enumerate(test_files, 1):
         test_path = os.path.join(PROJECT_ROOT, "tests", filename)
         if not os.path.exists(test_path):
-            print(f"[{idx:02d}/10] [MISSING] {filename} - {description}")
+            print(f"[{idx:02d}/{n_tests:02d}] [MISSING] {filename} - {description}")
             all_passed = False
             continue
 
@@ -92,22 +94,22 @@ def run_tests() -> bool:
             )
             elapsed = time.time() - t0
             if result.returncode == 0:
-                print(f"[{idx:02d}/10] [PASSED] ({elapsed:.2f}s) {filename} - {description}")
+                print(f"[{idx:02d}/{n_tests:02d}] [PASSED] ({elapsed:.2f}s) {filename} - {description}")
             else:
-                print(f"[{idx:02d}/10] [FAILED] ({elapsed:.2f}s) {filename} - {description}")
+                print(f"[{idx:02d}/{n_tests:02d}] [FAILED] ({elapsed:.2f}s) {filename} - {description}")
                 print(f"         Error Output:\n{result.stderr.strip()[:300]}")
                 all_passed = False
         except subprocess.TimeoutExpired:
-            print(f"[{idx:02d}/10] [TIMEOUT] {filename} exceeded 60s limit")
+            print(f"[{idx:02d}/{n_tests:02d}] [TIMEOUT] {filename} exceeded 60s limit")
             all_passed = False
         except Exception as e:
-            print(f"[{idx:02d}/10] [ERROR] {filename}: {e}")
+            print(f"[{idx:02d}/{n_tests:02d}] [ERROR] {filename}: {e}")
             all_passed = False
 
     total_time = time.time() - start_all
     print("-" * 70)
     if all_passed:
-        print(f"[EXECUTIVE SUMMARY] ALL 10 MODULE AUDITS PASSED CLEANLY! ({total_time:.2f}s)")
+        print(f"[EXECUTIVE SUMMARY] ALL {n_tests} ARCHITECTURAL AUDITS PASSED CLEANLY! ({total_time:.2f}s)")
     else:
         print(f"[EXECUTIVE SUMMARY] SOME AUDITS FAILED! Review logs above.")
     print("=" * 70 + "\n")
