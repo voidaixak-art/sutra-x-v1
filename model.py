@@ -1,0 +1,395 @@
+"""
+================================================================================
+SUTRA-X v2.0: MASTER UNIFIED COGNITIVE NEURAL ENGINE (MODEL.PY)
+Unifying Pratibha ODE, System-2 Attractor, MRHC Memory, Navya-Nyaya Logic,
+Active Inference, and Paninian SVD Synaptogenesis into a Sovereign ASI Operator
+================================================================================
+Founder & Sovereign Authority: Akash Ji
+Theoretical Reference: sutra_x_v2_clean.txt (Section 1-3, Modules 1 through 6)
+================================================================================
+Architectural Dataflow (per Token Step t across L Layers):
+    1. x_t = Embedding(token_id)
+    2. Layer l = 1 .. L:
+        a. h_t^(l) = LiquidODE_l(x_t^(l), h_{t-1}^(l))               [Module 1: Pratibha]
+        b. (h_t*, q_t, k_t, v_t) = Attractor_l(h_t^(l), S_{t-1}^(l)) [Module 2: System-2]
+        c. h_t^proj = P_Sigma(h_t*)                                  [Module 4: Nyaya Delimiter]
+        d. (S_t^(l), Phi_S_t, hist) = MRHC_l(k_t, v_t, h_t^proj)    [Module 3: Ramanujan Memory]
+        e. c_t = q_t @ Phi_S_t (Holographic Memory Readout)
+        f. x_t^(l+1) = LayerNorm(h_t^proj + c_t)
+    3. Logits_raw = Head(x_t^(L+1))
+    4. Logits_final = Logits_raw + M_Nyaya                            [Module 4: Badha Mask]
+    5. Active Inference & Self-Evolution Hook:
+        If D_KL(q || p) > theta_surprise:
+            R_sutra, dW = PaninianSVD(mu_q - mu_p, Pi_v)             [Module 6: Meta-Compiler]
+            Rewire(W_Q, W_V, dW)                                      [Module 6: Synaptogenesis]
+================================================================================
+"""
+
+import sys
+import math
+from typing import Optional, Tuple, List, Dict, Union, Any
+
+# Ensure clean UTF-8 console output on Windows
+if hasattr(sys.stdout, "reconfigure"):
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
+        sys.stderr.reconfigure(encoding="utf-8", errors="backslashreplace")
+    except Exception:
+        pass
+
+import numpy as np
+
+try:
+    import torch
+    import torch.nn as nn
+    import torch.nn.functional as F
+    HAS_TORCH = True
+except ImportError:
+    torch = None
+    nn = object
+    F = None
+    HAS_TORCH = False
+
+from config import SutraXConfig
+from liquid_ode import LiquidODESolverNumPy
+from system2_attractor import System2AttractorNumPy
+from ramanujan_memory import RamanujanMemoryNumPy
+from nyaya_logic import NavyaNyayaLogicNumPy
+from active_inference import ActiveInferenceNumPy
+from paninian_svd import PaninianSVDMetaCompilerNumPy
+
+if HAS_TORCH:
+    from liquid_ode import LiquidODESolverPyTorch
+    from system2_attractor import System2AttractorPyTorch
+    from ramanujan_memory import RamanujanMemoryPyTorch
+    from nyaya_logic import NavyaNyayaLogicPyTorch
+    from active_inference import ActiveInferencePyTorch
+    from paninian_svd import PaninianSVDMetaCompilerPyTorch
+
+DEFAULT_CONFIG = SutraXConfig()
+
+
+def layer_norm_np(x: np.ndarray, eps: float = 1e-5) -> np.ndarray:
+    """Standard Layer Normalization for NumPy."""
+    mean = np.mean(x, axis=-1, keepdims=True)
+    var = np.var(x, axis=-1, keepdims=True)
+    return (x - mean) / np.sqrt(var + eps)
+
+
+class SutraXCognitiveLayerNumPy:
+    """
+    Single SUTRA-X Layer unifying Modules 1, 2, 3, and 4 in high-performance NumPy.
+    """
+
+    def __init__(self, config: SutraXConfig, nyaya_engine: NavyaNyayaLogicNumPy, layer_idx: int = 0):
+        self.cfg = config
+        self.d = self.cfg.dim
+        self.layer_idx = layer_idx
+        self.nyaya = nyaya_engine
+
+        # Module 1: Continuous Liquid ODE
+        self.liquid_ode = LiquidODESolverNumPy(config)
+        # Module 2: System-2 Latent Thinking Attractor
+        self.attractor = System2AttractorNumPy(config)
+        # Module 3: Madhava-Ramanujan Holographic Memory
+        self.mrhc = RamanujanMemoryNumPy(config)
+
+    def init_layer_state(self, batch_size: int = 1) -> Dict[str, Any]:
+        """Initializes recurrent ODE hidden state and MRHC memory history."""
+        return {
+            "h_prev": self.liquid_ode.init_hidden(batch_size),
+            "mrhc_history": self.mrhc.init_state(batch_size)
+        }
+
+    def step(
+        self,
+        x_t: np.ndarray,
+        layer_state: Dict[str, Any]
+    ) -> Tuple[np.ndarray, Dict[str, Any], Dict[str, Any]]:
+        """
+        Executes a single token cognitive cycle across all integrated modules.
+
+        Parameters:
+            x_t: Input embedding vector in R^{B x d}
+            layer_state: Recurrent states (h_prev, mrhc_history)
+
+        Returns:
+            layer_out: Output semantic representation in R^{B x d}
+            new_state: Updated recurrent states
+            metrics: Layer-specific cognitive metrics (energies, states)
+        """
+        h_prev = layer_state["h_prev"]
+        mrhc_hist = layer_state["mrhc_history"]
+        S_prev = mrhc_hist[0]  # S_{t-1}
+
+        # Step 2a: Continuous Liquid ODE transition (Module 1)
+        h_t = self.liquid_ode.step(x_t, h_prev)
+
+        # Step 2b: System-2 Latent Thinking Attractor (Module 2)
+        h_star, q_t, k_t, v_t, energies = self.attractor.iterate(h_t, S_prev)
+
+        # Step 2c: Navya-Nyaya Manifold Projection (Module 4)
+        h_proj = self.nyaya.riemannian_manifold_projection(h_star)
+
+        # Step 2d: Madhava-Ramanujan Holographic State Compression (Module 3)
+        S_t, Phi_S_t, new_mrhc_hist = self.mrhc.step(k_t, v_t, h_proj, mrhc_hist)
+
+        # Step 2e: Holographic Memory Readout
+        # Readout context c_t = q_t @ Phi_S_t  (B, d) @ (B, d, d) => (B, d)
+        if q_t.ndim == 1:
+            c_t = q_t @ Phi_S_t
+        else:
+            c_t = np.einsum("bi,bij->bj", q_t, Phi_S_t)
+
+        # Step 2f: Residual LayerNorm
+        layer_out = layer_norm_np(h_proj + c_t)
+
+        new_state = {
+            "h_prev": h_t,
+            "mrhc_history": new_mrhc_hist
+        }
+
+        metrics = {
+            "attractor_energies": energies,
+            "q_t": q_t,
+            "k_t": k_t,
+            "v_t": v_t,
+            "h_proj": h_proj,
+            "S_t": S_t
+        }
+
+        return layer_out, new_state, metrics
+
+
+class SutraXModelNumPy:
+    """
+    Sovereign SUTRA-X v2.0 Unified Neural Engine in pure NumPy 2.x.
+    100% scratch-built, zero third-party dependencies, zero external weights.
+    """
+
+    def __init__(self, config: Optional[SutraXConfig] = None):
+        self.cfg = config or DEFAULT_CONFIG
+        self.d = self.cfg.dim
+        self.vocab_size = self.cfg.vocab_size
+        self.n_layers = self.cfg.n_layers
+
+        # Reproducible parameter initialization
+        rng = np.random.default_rng(42)
+        scale = 1.0 / math.sqrt(self.d)
+
+        # Token Embedding Table in R^{V x d}
+        self.embedding = rng.normal(0.0, scale, size=(self.vocab_size, self.d)).astype(np.float32)
+
+        # Output LM Head in R^{d x V}
+        self.lm_head = rng.normal(0.0, scale, size=(self.d, self.vocab_size)).astype(np.float32)
+
+        # Module 4: Shared Navya-Nyaya Epistemic Logic Gate
+        self.nyaya = NavyaNyayaLogicNumPy(self.cfg)
+
+        # Module 5: Active Inference Functional
+        self.active_inf = ActiveInferenceNumPy(self.cfg)
+
+        # Module 6: Paninian SVD Meta-Compiler
+        self.panini = PaninianSVDMetaCompilerNumPy(self.cfg)
+
+        # Stack of L SUTRA-X Cognitive Layers
+        self.layers: List[SutraXCognitiveLayerNumPy] = [
+            SutraXCognitiveLayerNumPy(self.cfg, self.nyaya, layer_idx=l)
+            for l in range(self.n_layers)
+        ]
+
+    def init_model_state(self, batch_size: int = 1) -> List[Dict[str, Any]]:
+        """Initializes recurrent states for all layers."""
+        return [layer.init_layer_state(batch_size) for layer in self.layers]
+
+    def forward_step(
+        self,
+        token_id_or_vector: Union[int, np.ndarray],
+        states: List[Dict[str, Any]],
+        apply_badha: bool = True
+    ) -> Tuple[np.ndarray, List[Dict[str, Any]], Dict[str, Any]]:
+        """
+        Executes a single token forward pass through the entire L-layer cognitive stack.
+
+        Parameters:
+            token_id_or_vector: Token integer ID, batch IDs in R^B, or embedding vector in R^{B x d}
+            states: List of recurrent states for each layer
+            apply_badha: Whether to enforce Navya-Nyaya Badha logit masking
+
+        Returns:
+            logits: Output vocabulary logits in R^{B x V}
+            new_states: Updated layer states
+            diagnostics: Step execution diagnostics
+        """
+        # Step 1: Input Embedding Lookup
+        if isinstance(token_id_or_vector, (int, np.integer)):
+            x = self.embedding[token_id_or_vector:token_id_or_vector + 1]  # (1, d)
+        elif isinstance(token_id_or_vector, np.ndarray) and token_id_or_vector.ndim == 1 and token_id_or_vector.dtype in (np.int32, np.int64):
+            x = self.embedding[token_id_or_vector]                         # (B, d)
+        elif isinstance(token_id_or_vector, np.ndarray) and token_id_or_vector.ndim == 2:
+            x = token_id_or_vector                                         # (B, d)
+        else:
+            x = self.embedding[0:1]
+
+        B = x.shape[0]
+        new_states = []
+        layer_diagnostics = []
+
+        curr_rep = x
+        for l_idx, layer in enumerate(self.layers):
+            layer_out, new_l_state, diag = layer.step(curr_rep, states[l_idx])
+            curr_rep = layer_out
+            new_states.append(new_l_state)
+            layer_diagnostics.append(diag)
+
+        # Step 3: Raw Unnormalized Logits Projection
+        logits_raw = curr_rep @ self.lm_head  # (B, V)
+
+        # Step 4: Navya-Nyaya Badha Logit Masking (Module 4)
+        if apply_badha:
+            logits_final, is_badha = self.nyaya.apply_badha_mask(
+                candidate_embeddings=self.embedding,
+                logits=logits_raw
+            )
+        else:
+            logits_final = logits_raw
+            is_badha = np.zeros(self.vocab_size, dtype=bool)
+
+        diagnostics = {
+            "layer_diagnostics": layer_diagnostics,
+            "final_representation": curr_rep,
+            "is_badha": is_badha
+        }
+
+        return logits_final, new_states, diagnostics
+
+    def forward(
+        self,
+        token_ids: np.ndarray,
+        initial_states: Optional[List[Dict[str, Any]]] = None,
+        apply_badha: bool = True
+    ) -> Tuple[np.ndarray, List[Dict[str, Any]]]:
+        """
+        Processes a full sequence of token IDs of shape (Batch, SeqLen).
+
+        Returns:
+            all_logits: Logits over sequence (Batch, SeqLen, VocabSize)
+            final_states: Final layer states
+        """
+        if token_ids.ndim == 1:
+            token_ids = token_ids[np.newaxis, :]
+
+        B, T = token_ids.shape
+        states = initial_states or self.init_model_state(B)
+
+        seq_logits = []
+        for t in range(T):
+            step_tokens = token_ids[:, t]
+            logits_t, states, _ = self.forward_step(step_tokens, states, apply_badha=apply_badha)
+            seq_logits.append(logits_t)
+
+        all_logits = np.stack(seq_logits, axis=1)  # (B, T, V)
+        return all_logits, states
+
+    def evaluate_active_inference(
+        self,
+        token_ids: np.ndarray,
+        target_ids: np.ndarray
+    ) -> Tuple[float, Dict[str, float], bool]:
+        """
+        Evaluates the unified Variational Free Energy F_t on a token sequence
+        and triggers autonomous Paninian SVD Synaptogenesis if surprise is high.
+        """
+        all_logits, states = self.forward(token_ids)
+        B, T, V = all_logits.shape
+
+        flat_logits = all_logits.reshape(-1, V)
+        flat_targets = target_ids.reshape(-1)
+
+        # Extract posterior recognition mean mu_q and prior mu_p from final layer
+        final_l_state = states[-1]
+        h_final = final_l_state["h_prev"]
+        S_final = final_l_state["mrhc_history"][0]
+
+        # Prior mu_p = S * q, Recognition mu_q = W_mu * h
+        q_final = h_final @ self.layers[-1].attractor.W_Q.T
+        if h_final.ndim == 1:
+            mu_p = S_final @ q_final
+        else:
+            mu_p = np.einsum("bij,bj->bi", S_final, q_final)
+        mu_q = h_final @ self.layers[-1].attractor.W_mu_q.T
+
+        log_sig = np.zeros_like(mu_q)
+
+        f_total, breakdown, triggered = self.active_inf.compute_total_free_energy(
+            mu_q=mu_q,
+            log_sigma_q=log_sig,
+            mu_p=mu_p,
+            log_sigma_p=log_sig,
+            logits=flat_logits,
+            targets=flat_targets,
+            rules=self.nyaya.rules
+        )
+
+        # Autonomous Self-Evolution Hook (Module 6)
+        if triggered:
+            residual = mu_q - mu_p
+            R_sutra, dW_syn, rank, top_sv = self.panini.synthesize_sutra(residual, self.nyaya.Pi_v)
+            # Add to active rule bank
+            self.nyaya.add_rule(R_sutra)
+            # Live Synaptogenesis: Rewire layer attention weights
+            for layer in self.layers:
+                layer.attractor.W_Q, layer.attractor.W_V = self.panini.rewire_synapses(
+                    layer.attractor.W_Q,
+                    layer.attractor.W_V,
+                    dW_syn
+                )
+
+        return f_total, breakdown, triggered
+
+    def generate(
+        self,
+        prompt_ids: List[int],
+        max_new_tokens: int = 32,
+        temperature: float = 0.8,
+        apply_badha: bool = True
+    ) -> List[int]:
+        """
+        Autoregressive token generation executing continuous liquid ODE, System-2 thinking,
+        and Navya-Nyaya Badha verification at every single token step.
+        """
+        if not prompt_ids:
+            prompt_ids = [1]  # <s> BOS token default
+
+        generated = list(prompt_ids)
+        states = self.init_model_state(1)
+
+        # Warm up states on the prompt
+        for pid in prompt_ids[:-1]:
+            _, states, _ = self.forward_step(pid, states, apply_badha=False)
+
+        # Generate new tokens
+        curr_token = prompt_ids[-1]
+        for _ in range(max_new_tokens):
+            logits, states, _ = self.forward_step(curr_token, states, apply_badha=apply_badha)
+            l = logits[0]
+
+            # Temperature scaling
+            if temperature > 0.0:
+                l_scaled = l / temperature
+                # Subtract max for stable softmax
+                exp_l = np.exp(l_scaled - np.max(l_scaled))
+                probs = exp_l / np.sum(exp_l)
+                # Sample next token
+                next_tok = int(np.random.choice(len(probs), p=probs))
+            else:
+                next_tok = int(np.argmax(l))
+
+            generated.append(next_tok)
+            curr_token = next_tok
+
+            # Stop on </s> EOS token
+            if next_tok == 2:
+                break
+
+        return generated
