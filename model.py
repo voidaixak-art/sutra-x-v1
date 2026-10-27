@@ -239,7 +239,9 @@ class SutraXModelNumPy:
         layer_diagnostics = []
 
         curr_rep = x
+        layer_inputs = []
         for l_idx, layer in enumerate(self.layers):
+            layer_inputs.append(curr_rep)
             layer_out, new_l_state, diag = layer.step(curr_rep, states[l_idx])
             curr_rep = layer_out
             new_states.append(new_l_state)
@@ -260,6 +262,7 @@ class SutraXModelNumPy:
 
         diagnostics = {
             "layer_diagnostics": layer_diagnostics,
+            "layer_inputs": layer_inputs,
             "final_representation": curr_rep,
             "is_badha": is_badha
         }
@@ -272,7 +275,7 @@ class SutraXModelNumPy:
         initial_states: Optional[List[Dict[str, Any]]] = None,
         apply_badha: bool = True,
         return_hidden: bool = False
-    ) -> Union[Tuple[np.ndarray, List[Dict[str, Any]]], Tuple[np.ndarray, List[Dict[str, Any]], np.ndarray]]:
+    ) -> Union[Tuple[np.ndarray, List[Dict[str, Any]]], Tuple[np.ndarray, List[Dict[str, Any]], np.ndarray, List[np.ndarray]]]:
         """
         Processes a full sequence of token IDs of shape (Batch, SeqLen).
 
@@ -280,6 +283,7 @@ class SutraXModelNumPy:
             all_logits: Logits over sequence (Batch, SeqLen, VocabSize)
             final_states: Final layer states
             all_hidden (optional): Final layer representations (Batch, SeqLen, Dim)
+            all_layer_inputs (optional): Exact input representations for each layer
         """
         if token_ids.ndim == 1:
             token_ids = token_ids[np.newaxis, :]
@@ -289,17 +293,21 @@ class SutraXModelNumPy:
 
         seq_logits = []
         seq_hidden = []
+        seq_layer_inputs = [[] for _ in range(self.n_layers)]
         for t in range(T):
             step_tokens = token_ids[:, t]
             logits_t, states, diag = self.forward_step(step_tokens, states, apply_badha=apply_badha)
             seq_logits.append(logits_t)
             if return_hidden:
                 seq_hidden.append(diag["final_representation"])
+                for l in range(self.n_layers):
+                    seq_layer_inputs[l].append(diag["layer_inputs"][l])
 
         all_logits = np.stack(seq_logits, axis=1)  # (B, T, V)
         if return_hidden:
             all_hidden = np.stack(seq_hidden, axis=1)  # (B, T, d)
-            return all_logits, states, all_hidden
+            all_layer_inputs = [np.stack(seq_layer_inputs[l], axis=1) for l in range(self.n_layers)]
+            return all_logits, states, all_hidden, all_layer_inputs
         return all_logits, states
 
     def evaluate_active_inference(

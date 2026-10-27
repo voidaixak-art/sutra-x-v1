@@ -181,12 +181,13 @@ class SutraXTrainerNumPy:
         B, T = x_batch.shape
         V = self.cfg.vocab_size
 
-        # Forward pass through all cognitive layers with hidden representations
-        all_logits, states, all_hidden = self.model.forward(x_batch, apply_badha=False, return_hidden=True)
+        # Forward pass through all cognitive layers with exact hidden layer activations
+        all_logits, states, all_hidden, all_layer_inputs = self.model.forward(x_batch, apply_badha=False, return_hidden=True)
 
         flat_logits = all_logits.reshape(-1, V)
         flat_targets = y_batch.reshape(-1)
         flat_hidden = all_hidden.reshape(-1, self.cfg.dim)
+        flat_layer_inputs = [inp.reshape(-1, self.cfg.dim) for inp in all_layer_inputs]
 
         # Compute Softmax probabilities
         max_l = np.max(flat_logits, axis=-1, keepdims=True)
@@ -223,10 +224,13 @@ class SutraXTrainerNumPy:
             if dh_norm > self.cfg.grad_clip:
                 dh = dh * (self.cfg.grad_clip / (dh_norm + 1e-8))
 
-            # Layer linear parameter gradients
-            dW_V = dh.T @ flat_hidden / float(N)
-            dW_in = dh.T @ flat_hidden / float(N)
-            dW_Q = dh.T @ flat_hidden / float(N)
+            # Exact layer input representation for layer l_idx
+            layer_in = flat_layer_inputs[l_idx]
+
+            # Layer linear parameter gradients computed with exact layer activations
+            dW_V = dh.T @ layer_in / float(N)
+            dW_in = dh.T @ layer_in / float(N)
+            dW_Q = dh.T @ layer_in / float(N)
 
             # Sovereign AdamW updates for layer parameters
             self._adamw_step(layer.attractor.W_V, dW_V, f"l_{l_idx}_W_V", self.lr * 0.5, self.weight_decay)
