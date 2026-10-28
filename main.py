@@ -149,11 +149,15 @@ def train_pipeline(
 
     print(f"[*] Ingested Corpus: {data_path} ({len(corpus)} characters)")
 
-    # Step 1: Autonomous Scratch BPE Tokenizer Training
-    print(f"[*] Training Byte-Level Regex BPE Tokenizer (Vocab Target: {vocab_size})...")
+    # Step 1: Autonomous Scratch BPE Tokenizer Training / Loading
     tokenizer = SutraXTokenizer(vocab_size=vocab_size)
-    tokenizer.train(corpus, verbose=False)
-    tokenizer.save(tokenizer_path)
+    if resume and os.path.exists(tokenizer_path):
+        print(f"[*] Preserving and loading existing tokenizer dictionary: {tokenizer_path}")
+        tokenizer.load(tokenizer_path)
+    else:
+        print(f"[*] Training Byte-Level Regex BPE Tokenizer (Vocab Target: {vocab_size})...")
+        tokenizer.train(corpus, verbose=False)
+        tokenizer.save(tokenizer_path)
 
     # Step 2: Initialize Sovereign SUTRA-X Model
     cfg = SutraXConfig(
