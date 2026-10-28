@@ -272,6 +272,8 @@ class SutraXGenerator:
 def interactive_session(
     generator: SutraXGenerator,
     temperature: float = 0.5,
+    top_k: int = 40,
+    top_p: float = 0.9,
     max_tokens: int = 48,
     repetition_penalty: float = 1.5
 ):
@@ -299,6 +301,8 @@ def interactive_session(
                 prompt=formatted_prompt,
                 max_new_tokens=max_tokens,
                 temperature=temperature,
+                top_k=top_k,
+                top_p=top_p,
                 repetition_penalty=repetition_penalty,
                 stream=True,
                 echo_prompt=False
@@ -335,7 +339,14 @@ def main():
     )
 
     if args.interactive:
-        interactive_session(generator, temperature=args.temperature, max_tokens=args.max_tokens)
+        interactive_session(
+            generator,
+            temperature=args.temperature,
+            top_k=args.top_k,
+            top_p=args.top_p,
+            max_tokens=args.max_tokens,
+            repetition_penalty=args.repetition_penalty
+        )
         sys.exit(0)
 
     if args.prompt:

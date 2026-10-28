@@ -177,9 +177,18 @@ class NavyaNyayaLogicNumPy:
         # Compute consistency energies for all candidate vocabulary vectors (V,)
         energies = self.compute_nyaya_energy(candidate_embeddings)
 
-        # Tokens with negative consistency energy are in Badha contradiction
-        is_badha = (energies < threshold)
-        M_nyaya = np.where(is_badha, self.badha_penalty, 0.0).astype(np.float32)
+        # Statistical adaptive threshold if default threshold is 0.0 and rules exist
+        if threshold == 0.0 and len(self.rules) > 0:
+            e_mean = float(np.mean(energies))
+            e_std = float(np.std(energies))
+            active_threshold = e_mean - 2.5 * max(1e-3, e_std)
+        else:
+            active_threshold = threshold
+
+        # Tokens with energy below threshold are in Badha contradiction
+        is_badha = (energies < active_threshold)
+        penalty = -abs(self.badha_penalty)
+        M_nyaya = np.where(is_badha, penalty, 0.0).astype(np.float32)
 
         masked_logits = L + M_nyaya[np.newaxis, :]
 

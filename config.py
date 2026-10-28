@@ -58,7 +58,7 @@ class SutraXConfig:
     rank_v: int = 16                # r_v: Avacchedaka delimiter subspace rank (r_v < dim)
     max_sutras: int = 32            # M_max: Maximum capacity of active symbolic rule bank
     gamma_proj: float = 0.1         # Riemannian manifold projection rate P_Sigma
-    badha_penalty: float = 1e4      # Differentiable training mask penalty scale
+    badha_penalty: float = 1e9      # Differentiable training mask penalty scale (-1e9)
 
     # --------------------------------------------------------------------------
     # 6. Module 5: Active Inference & Variational Free Energy (F_t)

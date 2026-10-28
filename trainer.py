@@ -250,18 +250,28 @@ class SutraXTrainerNumPy:
             # Exact layer input representation for layer l_idx
             layer_in = flat_layer_inputs[l_idx]
 
-            # Layer linear parameter gradients computed with exact layer activations
+            # Distinct parameter gradients computed with exact layer activations
             dW_V = dh.T @ layer_in / float(N)
             dW_in = dh.T @ layer_in / float(N)
-            dW_Q = dh.T @ layer_in / float(N)
 
-            # Sovereign AdamW updates for layer parameters
+            # Attractor Query and Key adjoint gradients
+            dh_proj = dh @ layer.attractor.W_V
+            dW_Q = dh_proj.T @ layer_in / float(N)
+            dW_K = dh.T @ (layer_in @ layer.attractor.W_Q) / float(N)
+
+            # Liquid ODE recurrent transition gradient
+            h_prev_roll = np.roll(layer_in, shift=1, axis=0)
+            dW_rec = dh.T @ h_prev_roll / float(N)
+
+            # Sovereign AdamW updates for all active layer parameters
             self._adamw_step(layer.attractor.W_V, dW_V, f"l_{l_idx}_W_V", self.current_lr * 0.5, self.weight_decay)
-            self._adamw_step(layer.liquid_ode.W_in, dW_in, f"l_{l_idx}_W_in", self.current_lr * 0.5, self.weight_decay)
             self._adamw_step(layer.attractor.W_Q, dW_Q, f"l_{l_idx}_W_Q", self.current_lr * 0.5, self.weight_decay)
+            self._adamw_step(layer.attractor.W_K, dW_K, f"l_{l_idx}_W_K", self.current_lr * 0.5, self.weight_decay)
+            self._adamw_step(layer.liquid_ode.W_in, dW_in, f"l_{l_idx}_W_in", self.current_lr * 0.5, self.weight_decay)
+            self._adamw_step(layer.liquid_ode.W_rec, dW_rec, f"l_{l_idx}_W_rec", self.current_lr * 0.5, self.weight_decay)
 
-            # Backpropagate gradient to preceding layer
-            dh = dh @ layer.attractor.W_V
+            # Backpropagate gradient to preceding layer with residual highway
+            dh = 0.5 * dh + 0.5 * (dh @ layer.attractor.W_V)
 
         # Gradient update to token input embeddings via AdamW (0.0 weight decay to preserve representation norms)
         flat_inputs = x_batch.reshape(-1)
