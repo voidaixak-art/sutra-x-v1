@@ -251,17 +251,18 @@ class SutraXTrainerNumPy:
             layer_in = flat_layer_inputs[l_idx]
 
             # Distinct parameter gradients computed with exact layer activations
-            dW_V = dh.T @ layer_in / float(N)
-            dW_in = dh.T @ layer_in / float(N)
+            # Note: dh already incorporates the 1/N batch normalization from grad_logits
+            dW_V = dh.T @ layer_in
+            dW_in = dh.T @ layer_in
 
             # Attractor Query and Key adjoint gradients
             dh_proj = dh @ layer.attractor.W_V
-            dW_Q = dh_proj.T @ layer_in / float(N)
-            dW_K = dh.T @ (layer_in @ layer.attractor.W_Q) / float(N)
+            dW_Q = dh_proj.T @ layer_in
+            dW_K = dh.T @ (layer_in @ layer.attractor.W_Q)
 
             # Liquid ODE recurrent transition gradient
             h_prev_roll = np.roll(layer_in, shift=1, axis=0)
-            dW_rec = dh.T @ h_prev_roll / float(N)
+            dW_rec = dh.T @ h_prev_roll
 
             # Sovereign AdamW updates for all active layer parameters
             self._adamw_step(layer.attractor.W_V, dW_V, f"l_{l_idx}_W_V", self.current_lr * 0.5, self.weight_decay)
@@ -276,8 +277,8 @@ class SutraXTrainerNumPy:
         # Gradient update to token input embeddings via AdamW (0.0 weight decay to preserve representation norms)
         flat_inputs = x_batch.reshape(-1)
         grad_embed = np.zeros_like(self.model.embedding)
-        np.add.at(grad_embed, flat_inputs, dh / float(N))
-        self._adamw_step(self.model.embedding, grad_embed, "embedding", self.current_lr * 0.2, 0.0)
+        np.add.at(grad_embed, flat_inputs, dh)
+        self._adamw_step(self.model.embedding, grad_embed, "embedding", self.current_lr * 0.5, 0.0)
 
         # Active Inference Epistemic Evaluation
         final_l_state = states[-1]
