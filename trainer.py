@@ -117,7 +117,10 @@ class SutraXTrainerNumPy:
     ):
         self.model = model
         self.cfg = model.cfg
-        self.lr = learning_rate or self.cfg.learning_rate
+        self.base_lr = learning_rate or self.cfg.learning_rate
+        self.lr = self.base_lr
+        self.min_lr = self.base_lr * 0.05
+        self.current_lr = self.base_lr
         self.weight_decay = weight_decay or self.cfg.weight_decay
         self.beta1 = beta1
         self.beta2 = beta2
@@ -130,6 +133,26 @@ class SutraXTrainerNumPy:
         # Sovereign Pure-NumPy AdamW Moment Buffers (Loshchilov & Hutter, 2017)
         self.m: Dict[str, np.ndarray] = {}
         self.v: Dict[str, np.ndarray] = {}
+
+    def get_cosine_lr(
+        self,
+        current_step: int,
+        total_steps: int,
+        min_lr: float,
+        warmup_steps: int = 0
+    ) -> float:
+        """
+        Sovereign Cosine Annealing Learning Rate Scheduler with linear warmup.
+        eta(t) = min_lr + 0.5 * (base_lr - min_lr) * (1 + cos(pi * progress))
+        """
+        if total_steps <= 0:
+            return self.base_lr
+        if current_step < warmup_steps:
+            return min_lr + (self.base_lr - min_lr) * (float(current_step) / max(1, warmup_steps))
+        progress = float(current_step - warmup_steps) / max(1, total_steps - warmup_steps)
+        progress = min(1.0, max(0.0, progress))
+        cosine_decay = 0.5 * (1.0 + math.cos(math.pi * progress))
+        return min_lr + (self.base_lr - min_lr) * cosine_decay
 
     def _adamw_step(
         self,
@@ -212,7 +235,7 @@ class SutraXTrainerNumPy:
             grad_lm_head = grad_lm_head * (self.cfg.grad_clip / (grad_norm + 1e-8))
 
         # Sovereign AdamW update for LM Head
-        self._adamw_step(self.model.lm_head, grad_lm_head, "lm_head", self.lr, self.weight_decay)
+        self._adamw_step(self.model.lm_head, grad_lm_head, "lm_head", self.current_lr, self.weight_decay)
 
         # Gradient backpropagation through deep cognitive layers
         grad_hidden = grad_logits @ self.model.lm_head.T  # (N, d)
@@ -233,9 +256,9 @@ class SutraXTrainerNumPy:
             dW_Q = dh.T @ layer_in / float(N)
 
             # Sovereign AdamW updates for layer parameters
-            self._adamw_step(layer.attractor.W_V, dW_V, f"l_{l_idx}_W_V", self.lr * 0.5, self.weight_decay)
-            self._adamw_step(layer.liquid_ode.W_in, dW_in, f"l_{l_idx}_W_in", self.lr * 0.5, self.weight_decay)
-            self._adamw_step(layer.attractor.W_Q, dW_Q, f"l_{l_idx}_W_Q", self.lr * 0.5, self.weight_decay)
+            self._adamw_step(layer.attractor.W_V, dW_V, f"l_{l_idx}_W_V", self.current_lr * 0.5, self.weight_decay)
+            self._adamw_step(layer.liquid_ode.W_in, dW_in, f"l_{l_idx}_W_in", self.current_lr * 0.5, self.weight_decay)
+            self._adamw_step(layer.attractor.W_Q, dW_Q, f"l_{l_idx}_W_Q", self.current_lr * 0.5, self.weight_decay)
 
             # Backpropagate gradient to preceding layer
             dh = dh @ layer.attractor.W_V
@@ -244,7 +267,7 @@ class SutraXTrainerNumPy:
         flat_inputs = x_batch.reshape(-1)
         grad_embed = np.zeros_like(self.model.embedding)
         np.add.at(grad_embed, flat_inputs, dh / float(N))
-        self._adamw_step(self.model.embedding, grad_embed, "embedding", self.lr * 0.2, 0.0)
+        self._adamw_step(self.model.embedding, grad_embed, "embedding", self.current_lr * 0.2, 0.0)
 
         # Active Inference Epistemic Evaluation
         final_l_state = states[-1]
@@ -310,25 +333,47 @@ class SutraXTrainerNumPy:
         epochs: int = 5,
         max_steps_per_epoch: Optional[int] = None,
         verbose: bool = True,
-        checkpoint_path: Optional[str] = None
+        checkpoint_path: Optional[str] = None,
+        use_cosine_decay: bool = True,
+        warmup_ratio: float = 0.05,
+        min_lr_ratio: float = 0.05
     ) -> List[Dict[str, float]]:
         """
         Executes full training across multiple epochs on the dataset.
+        Implements sovereign Cosine Annealing Learning Rate Decay with linear warmup.
         Saves checkpoint incrementally after each epoch if checkpoint_path is provided.
         """
         start_time = time.time()
+        batches_per_epoch = len(dataset)
+        total_steps = epochs * batches_per_epoch
+        warmup_steps = int(total_steps * warmup_ratio)
+        min_lr = self.base_lr * min_lr_ratio
+
         if verbose:
-            print(f"[*] Starting SUTRA-X Scratch Training for {epochs} Epochs...")
-            print(f"    Vocab Size: {self.cfg.vocab_size} | Seq Len: {dataset.seq_len} | Batch Size: {dataset.batch_size}")
+            print(f"[*] Starting SUTRA-X Scratch Training for {epochs} Epochs...", flush=True)
+            print(f"    Vocab Size: {self.cfg.vocab_size} | Seq Len: {dataset.seq_len} | Batch Size: {dataset.batch_size}", flush=True)
+            if use_cosine_decay:
+                print(f"    Sovereign Cosine LR Schedule: Peak LR = {self.base_lr:.6f} -> Min LR = {min_lr:.6f} (Warmup: {warmup_steps} steps)", flush=True)
+            else:
+                print(f"    Fixed Learning Rate: {self.base_lr:.6f}", flush=True)
 
         epoch_metrics = []
         for ep in range(1, epochs + 1):
             losses = []
             kls = []
+            lrs = []
             synaptogenesis_count = 0
             steps_done = 0
 
             for x_b, y_b in dataset.iterate_batches(shuffle=True):
+                # Update learning rate via Cosine Schedule
+                if use_cosine_decay:
+                    global_step = (ep - 1) * batches_per_epoch + steps_done
+                    self.current_lr = self.get_cosine_lr(global_step, total_steps, min_lr, warmup_steps)
+                else:
+                    self.current_lr = self.base_lr
+
+                lrs.append(self.current_lr)
                 m = self.train_step(x_b, y_b)
                 losses.append(m["NLL_loss"])
                 kls.append(m["D_KL"])
@@ -341,12 +386,14 @@ class SutraXTrainerNumPy:
 
             avg_loss = float(np.mean(losses)) if losses else 0.0
             avg_kl = float(np.mean(kls)) if kls else 0.0
+            avg_lr = float(np.mean(lrs)) if lrs else self.current_lr
             ppl = float(math.exp(min(20.0, avg_loss)))
 
             ep_summary = {
                 "epoch": ep,
                 "loss": avg_loss,
                 "perplexity": ppl,
+                "learning_rate": avg_lr,
                 "avg_D_KL": avg_kl,
                 "synaptogenesis_events": synaptogenesis_count
             }
@@ -359,10 +406,11 @@ class SutraXTrainerNumPy:
             if verbose:
                 elapsed = time.time() - start_time
                 print(f"    Epoch {ep:02d}/{epochs:02d} [{elapsed:.1f}s] | Loss: {avg_loss:.4f} | "
-                      f"PPL: {ppl:.2f} | D_KL: {avg_kl:.4f} | Synaptogenesis: {synaptogenesis_count}")
+                      f"PPL: {ppl:.2f} | LR: {avg_lr:.6f} | D_KL: {avg_kl:.4f} | Synaptogenesis: {synaptogenesis_count}",
+                      flush=True)
 
         if verbose:
-            print(f"[SUCCESS] Training complete in {time.time() - start_time:.2f} seconds!")
+            print(f"[SUCCESS] Training complete in {time.time() - start_time:.2f} seconds!", flush=True)
         return epoch_metrics
 
     def save_checkpoint(self, filepath: str):
