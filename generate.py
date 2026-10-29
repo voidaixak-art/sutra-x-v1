@@ -214,36 +214,28 @@ class SutraXGenerator:
             print(prompt, end="", flush=True)
 
         if self.use_cuda:
-            gen_ids = self.cuda_model.generate(
-                prompt_ids=prompt_tokens,
-                max_new_tokens=max_new_tokens,
-                temperature=temperature,
-                top_k=top_k,
-                top_p=top_p,
-                repetition_penalty=repetition_penalty
-            )
-            new_ids = gen_ids[len(prompt_tokens):]
-            accumulated_text = self.tokenizer.decode(new_ids)
-            if stream:
-                print(accumulated_text)
-            return accumulated_text
-
-        states = self.model.init_model_state(batch_size=1)
-
-        # Step 1: Prompt Warm-Up Phase (Establishes continuous ODE & holographic memory)
-        for token_id in prompt_tokens[:-1]:
-            _, states, _ = self.model.forward_step(token_id, states, apply_badha=False)
+            states = self.cuda_model.init_model_state(1)
+            # Step 1: Prompt Warm-Up Phase on CUDA
+            for token_id in prompt_tokens[:-1]:
+                _, states = self.cuda_model.forward_step(token_id, states)
+        else:
+            states = self.model.init_model_state(batch_size=1)
+            # Step 1: Prompt Warm-Up Phase on CPU NumPy
+            for token_id in prompt_tokens[:-1]:
+                _, states, _ = self.model.forward_step(token_id, states, apply_badha=False)
 
         generated_token_ids = []
         curr_token = prompt_tokens[-1]
         accumulated_text = ""
         decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
 
-        # Step 2: Autoregressive Generation Loop
+        # Step 2: Autoregressive Generation Loop with Real-Time Streaming
         for _ in range(max_new_tokens):
-            # Forward cognitive cycle: Liquid ODE + System-2 thinking + Badha mask
-            logits, states, _ = self.model.forward_step(curr_token, states, apply_badha=True)
-            step_logits = logits[0].copy()
+            if self.use_cuda:
+                step_logits, states = self.cuda_model.forward_step(curr_token, states)
+            else:
+                logits, states, _ = self.model.forward_step(curr_token, states, apply_badha=True)
+                step_logits = logits[0].copy()
 
             # Sample next token with gentle repetition penalty on recent context
             recent = prompt_tokens[-8:] + generated_token_ids[-16:]
@@ -271,8 +263,14 @@ class SutraXGenerator:
                 if stream:
                     print(chunk, end="", flush=True)
 
-            # Stop if model starts generating a new turn
-            if "\nUser:" in accumulated_text or "\n[" in accumulated_text or "[Akash Ji]" in accumulated_text:
+            # Stop if model starts generating the next user turn or prompt marker
+            stop_markers = ["\nUser:", "\n[Akash Ji]", "\n[", "\nSUTRA-X:"]
+            hit_stop = False
+            for marker in stop_markers:
+                if marker in accumulated_text:
+                    hit_stop = True
+                    break
+            if hit_stop:
                 break
 
         final_chunk = decoder.decode(b"", final=True)
@@ -280,6 +278,11 @@ class SutraXGenerator:
             accumulated_text += final_chunk
             if stream:
                 print(final_chunk, end="", flush=True)
+
+        # Clean trailing stop markers from accumulated output
+        for marker in ["\nUser:", "\n[Akash Ji]", "\n[", "\nSUTRA-X:"]:
+            if marker in accumulated_text:
+                accumulated_text = accumulated_text.split(marker)[0]
 
         if stream:
             print()  # Final newline
@@ -289,11 +292,11 @@ class SutraXGenerator:
 
 def interactive_session(
     generator: SutraXGenerator,
-    temperature: float = 0.35,
-    top_k: int = 20,
+    temperature: float = 0.25,
+    top_k: int = 25,
     top_p: float = 0.85,
     max_tokens: int = 48,
-    repetition_penalty: float = 1.15
+    repetition_penalty: float = 1.25
 ):
     """
     Starts an interactive terminal conversation session with SUTRA-X v2.0.
@@ -339,11 +342,11 @@ def main():
     parser.add_argument("--prompt", type=str, default="", help="Input prompt text for completion")
     parser.add_argument("--interactive", action="store_true", help="Launch interactive chat session")
     parser.add_argument("--max-tokens", type=int, default=48, help="Maximum new tokens to generate")
-    parser.add_argument("--temperature", type=float, default=0.5, help="Sampling temperature (0.0 for argmax)")
-    parser.add_argument("--top-k", type=int, default=40, help="Top-K candidate filtering")
-    parser.add_argument("--top-p", type=float, default=0.9, help="Top-P nucleus filtering")
+    parser.add_argument("--temperature", type=float, default=0.25, help="Sampling temperature (0.0 for argmax)")
+    parser.add_argument("--top-k", type=int, default=25, help="Top-K candidate filtering")
+    parser.add_argument("--top-p", type=float, default=0.85, help="Top-P nucleus filtering")
     parser.add_argument("--thinking-steps", type=int, default=4, help="System-2 recursive thinking cycles")
-    parser.add_argument("--repetition-penalty", type=float, default=1.5, help="Repetition penalty factor")
+    parser.add_argument("--repetition-penalty", type=float, default=1.25, help="Repetition penalty factor")
     parser.add_argument("--weights", type=str, default=DEFAULT_WEIGHTS_PATH, help="Path to weights checkpoint")
     parser.add_argument("--tokenizer", type=str, default=DEFAULT_TOKENIZER_PATH, help="Path to tokenizer dictionary")
 

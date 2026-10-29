@@ -326,6 +326,24 @@ class SutraXModelCUDA:
         return step_count
 
     @torch.no_grad()
+    def forward_step(
+        self,
+        token_id: int,
+        states: List[Dict[str, Any]]
+    ) -> Tuple[np.ndarray, List[Dict[str, Any]]]:
+        """
+        Executes a single autoregressive step directly on CUDA without graph allocation.
+        Returns vocabulary logits as a NumPy array (1024,) and updated states.
+        """
+        curr_rep = self.embedding[token_id:token_id + 1]  # (1, d)
+        for l_idx, layer in enumerate(self.layers):
+            layer_out, states[l_idx], _ = layer.step(curr_rep, states[l_idx], self.nyaya_rules)
+            curr_rep = layer_out
+
+        logits = (curr_rep @ self.lm_head)[0]  # (V,)
+        return logits.detach().cpu().numpy(), states
+
+    @torch.no_grad()
     def generate(
         self,
         prompt_ids: List[int],
@@ -412,7 +430,7 @@ class SutraXTrainerCUDA:
         self.model = model
         self.cfg = model.cfg
         self.base_lr = learning_rate
-        self.min_lr = learning_rate * 0.20
+        self.min_lr = learning_rate * 0.05
         self.current_lr = learning_rate
         self.weight_decay = weight_decay
         self.beta1 = beta1
@@ -770,10 +788,11 @@ def train_gpu(
             f"D_KL: {avg_d_kl:.4f} | Time: {elapsed:.2f}s ({speed:.1f} batch/s)"
         )
 
-        # Checkpoint serialization
-        if avg_loss < best_loss or epoch % 10 == 0 or epoch == epochs:
-            best_loss = min(best_loss, avg_loss)
+        # Checkpoint serialization: Always preserve the best checkpoint
+        if avg_loss < best_loss:
+            best_loss = avg_loss
             model.save_to_npz(weights_path, step_count=trainer.step_count)
+            print(f"  --> [SAVED] Optimal checkpoint locked into {weights_path} (Best Loss: {best_loss:.4f})")
 
     total_time = time.time() - total_training_start
     print("=" * 72)
@@ -820,7 +839,7 @@ def main():
     parser.add_argument("--tokenizer", type=str, default=DEFAULT_TOKENIZER_PATH, help="Path to tokenizer json")
     parser.add_argument("--weights", type=str, default=DEFAULT_WEIGHTS_PATH, help="Path to output .npz checkpoint")
     parser.add_argument("--resume", action="store_true", help="Resume from existing .npz checkpoint")
-    parser.add_argument("--epochs", type=int, default=50, help="Number of training epochs (default: 50)")
+    parser.add_argument("--epochs", type=int, default=6, help="Number of training epochs (default: 6)")
     parser.add_argument("--batch-size", type=int, default=16, help="Batch size (default: 16)")
     parser.add_argument("--lr", type=float, default=0.001, help="Peak learning rate (default: 0.001)")
     parser.add_argument("--seq-len", type=int, default=48, help="Sequence window length (default: 48)")
