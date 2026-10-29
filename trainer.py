@@ -66,7 +66,7 @@ class SutraXDataset:
         self.tokenizer = tokenizer
         self.seq_len = seq_len
         self.batch_size = batch_size
-        self.stride = stride or seq_len
+        self.stride = stride or max(1, seq_len // 2)
 
         # Tokenize corpus into raw token IDs
         self.tokens = np.array(self.tokenizer.encode(text_corpus), dtype=np.int64)
@@ -271,8 +271,8 @@ class SutraXTrainerNumPy:
             self._adamw_step(layer.liquid_ode.W_in, dW_in, f"l_{l_idx}_W_in", self.current_lr * 0.5, self.weight_decay)
             self._adamw_step(layer.liquid_ode.W_rec, dW_rec, f"l_{l_idx}_W_rec", self.current_lr * 0.5, self.weight_decay)
 
-            # Backpropagate gradient to preceding layer with residual highway
-            dh = 0.5 * dh + 0.5 * (dh @ layer.attractor.W_V)
+            # Backpropagate gradient to preceding layer with clean residual highway
+            dh = dh
 
         # Gradient update to token input embeddings via AdamW (0.0 weight decay to preserve representation norms)
         flat_inputs = x_batch.reshape(-1)
@@ -347,7 +347,7 @@ class SutraXTrainerNumPy:
         checkpoint_path: Optional[str] = None,
         use_cosine_decay: bool = True,
         warmup_ratio: float = 0.05,
-        min_lr_ratio: float = 0.05
+        min_lr_ratio: float = 0.20
     ) -> List[Dict[str, float]]:
         """
         Executes full training across multiple epochs on the dataset.

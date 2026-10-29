@@ -19,6 +19,7 @@ import re
 import json
 import os
 import sys
+from collections import Counter
 from typing import List, Dict, Tuple, Optional
 
 # Ensure clean UTF-8 console output on Windows
@@ -40,16 +41,25 @@ SPECIAL_TOKENS = {
 NUM_SPECIAL = len(SPECIAL_TOKENS)  # 4 special tokens
 
 
-# GPT-4 / LLaMA-3 style splitting regex adapted for Python re module
-# Preserves words, contractions, numbers in 1-3 digit chunks, punctuation, and whitespace
+# SUTRA-X Master Regex Pre-Tokenizer Pattern (Universal Unicode + Indic + Latin + Leading Space)
+# 1. Contractions with optional leading space ('s, 't, etc.)
+# 2. Devanagari script words (\u0900-\u097F) with all consonants, matras, viramas, anusvaras unified!
+# 3. Numbers in 1-3 digit blocks (\d{1,3}) with optional leading space
+# 4. Letters in any language/alphabet (Latin, Greek, Cyrillic, etc.) with attached leading space
+# 5. Underscore identifier tokens with optional leading space
+# 6. Punctuation and mathematical symbols (!@#$%^&*() etc.) with optional leading space
+# 7. Line breaks and whitespace sequences
+# 8. Guaranteed lossless fallback for any single non-whitespace character
 SPLIT_PATTERN = re.compile(
-    r"""'s|'t|'re|'ve|'m|'ll|'d"""                     # Contractions
-    r"""|[^\r\n\s\d\w]?[^\r\n\s\d\W]+"""              # Words (Unicode letters: English, Hindi, etc.)
-    r"""|\d{1,3}"""                                    # Numbers (1-3 digit blocks for arithmetic safety)
-    r"""| ?[^\s\w\d]+[\r\n]*"""                        # Punctuation
-    r"""|\s*[\r\n]+"""                                # Line breaks
-    r"""|\s+(?!\S)"""                                  # Trailing whitespace
-    r"""|\s+""",                                       # Remaining spaces
+    r""" ?'s| ?'t| ?'re| ?'ve| ?'m| ?'ll| ?'d"""
+    r"""| ?[\u0900-\u097F]+"""
+    r"""| ?\d{1,3}"""
+    r"""| ?[^\s\d\W_]+"""
+    r"""| ?_"""
+    r"""| ?[^\s\w]+"""
+    r"""|\s*[\r\n]+"""
+    r"""|\s+"""
+    r"""|\S""",
     re.UNICODE
 )
 
@@ -124,27 +134,26 @@ class SutraXTokenizer:
         if not chunks:
             chunks = [text]
 
-        # Step 2: Convert each chunk into initial byte IDs (offset by NUM_SPECIAL)
-        chunk_ids: List[List[int]] = []
-        for ch in chunks:
-            raw_bytes = ch.encode("utf-8")
-            chunk_ids.append([NUM_SPECIAL + b for b in raw_bytes])
+        chunk_counts = Counter(chunks)
+        # Unique chunk representation: tuple of byte IDs -> frequency
+        unique_splits = {
+            tuple(NUM_SPECIAL + b for b in ch.encode("utf-8")): freq
+            for ch, freq in chunk_counts.items()
+        }
 
-        # Step 3: Iteratively find and merge the most frequent adjacent pair
+        # Step 2: Iteratively find and merge the most frequent adjacent pair
         for step in range(num_merges):
-            pair_counts: Dict[Tuple[int, int], int] = {}
-            for ids in chunk_ids:
+            pair_counts: Counter = Counter()
+            for ids, freq in unique_splits.items():
                 for i in range(len(ids) - 1):
-                    pair = (ids[i], ids[i + 1])
-                    pair_counts[pair] = pair_counts.get(pair, 0) + 1
+                    pair_counts[(ids[i], ids[i + 1])] += freq
 
             if not pair_counts:
                 if verbose:
                     print(f"[*] No more mergeable pairs found at step {step}. Training stopped early.")
                 break
 
-            # Find most frequent pair
-            best_pair = max(pair_counts, key=pair_counts.get)
+            best_pair = pair_counts.most_common(1)[0][0]
             if pair_counts[best_pair] < 1:
                 break
 
@@ -152,9 +161,9 @@ class SutraXTokenizer:
             self.merges[best_pair] = new_id
             self.vocab[new_id] = self.vocab[best_pair[0]] + self.vocab[best_pair[1]]
 
-            # Apply merge across all chunk representations
-            new_chunk_ids: List[List[int]] = []
-            for ids in chunk_ids:
+            # Update unique_splits with the merged pair
+            new_splits = {}
+            for ids, freq in unique_splits.items():
                 new_ids = []
                 i = 0
                 while i < len(ids):
@@ -164,8 +173,8 @@ class SutraXTokenizer:
                     else:
                         new_ids.append(ids[i])
                         i += 1
-                new_chunk_ids.append(new_ids)
-            chunk_ids = new_chunk_ids
+                new_splits[tuple(new_ids)] = freq
+            unique_splits = new_splits
 
             if verbose and (step + 1) % max(1, (num_merges // 5)) == 0:
                 print(f"    -> Step {step + 1}/{num_merges} merged: {best_pair} => ID {new_id} "

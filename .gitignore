@@ -4,4 +4,7 @@ __pycache__/
 *.pyd
 .pytest_cache/
 *.json
+!data/sutra_tokenizer.json
 !data/*.txt
+*backup*.npz
+*.zip

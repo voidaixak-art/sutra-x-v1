@@ -125,18 +125,15 @@ class SutraXGenerator:
                     else:
                         l_scaled[tok_id] *= repetition_penalty
 
-        # Mask out orphan UTF-8 continuation bytes (128-191) and unprintable control bytes on full vocabulary
+        # Mask out unprintable control bytes (0-31 except tab/newline/cr) and DEL (127) on base byte vocabulary
+        # Note: Bytes 128-191 are valid UTF-8 continuation bytes required for Devanagari and must NOT be masked!
         if len(l_scaled) >= 260:
-            for b in range(128, 192):
-                tid = 4 + b
-                if 0 <= tid < len(l_scaled):
-                    l_scaled[tid] = -1e9
             for b in range(32):
                 if b not in (9, 10, 13):
                     tid = 4 + b
                     if 0 <= tid < len(l_scaled):
                         l_scaled[tid] = -1e9
-            # Also mask 127 (DEL) and non-breaking space / orphan bytes
+            # Also mask 127 (DEL)
             tid_del = 4 + 127
             if 0 <= tid_del < len(l_scaled):
                 l_scaled[tid_del] = -1e9
@@ -220,14 +217,7 @@ class SutraXGenerator:
             logits, states, _ = self.model.forward_step(curr_token, states, apply_badha=True)
             step_logits = logits[0].copy()
 
-            # Universal presence penalty: penalize consecutive repetition of ANY token uniformly
-            if 0 <= curr_token < len(step_logits):
-                if step_logits[curr_token] > 0:
-                    step_logits[curr_token] /= 1.8
-                else:
-                    step_logits[curr_token] *= 1.8
-
-            # Sample next token with repetition penalty including prompt tail
+            # Sample next token with gentle repetition penalty on recent context
             recent = prompt_tokens[-8:] + generated_token_ids[-16:]
             next_token_id = self.sample_next_token(
                 step_logits,
@@ -271,11 +261,11 @@ class SutraXGenerator:
 
 def interactive_session(
     generator: SutraXGenerator,
-    temperature: float = 0.5,
-    top_k: int = 40,
-    top_p: float = 0.9,
+    temperature: float = 0.35,
+    top_k: int = 20,
+    top_p: float = 0.85,
     max_tokens: int = 48,
-    repetition_penalty: float = 1.5
+    repetition_penalty: float = 1.15
 ):
     """
     Starts an interactive terminal conversation session with SUTRA-X v2.0.
