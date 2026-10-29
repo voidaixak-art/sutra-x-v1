@@ -113,15 +113,18 @@ class SutraXCognitiveLayerCUDA:
         mrhc_hist = state["mrhc_history"]
         S_prev = mrhc_hist[0]  # (B, d, d)
 
-        # 1. Continuous Liquid ODE Step (Module 1)
-        tau = F.softplus(h_prev @ self.W_tau) + 0.05
-        dh = -h_prev + torch.tanh(x_t @ self.W_in + h_prev @ self.W_rec)
-        h_t = h_prev + (0.1 / tau) * dh
+        # 1. Semi-Implicit Euler Liquid ODE Step (Module 1, Step 1.3 of SUTRA-X v2)
+        g_t = torch.tanh(x_t @ self.W_in + h_prev @ self.W_rec)
+        tau_t = F.softplus(x_t @ self.W_tau) + 0.1
+        dt = 0.1
+        numerator = h_prev + dt * g_t
+        denominator = 1.0 + dt * ((1.0 / tau_t) + torch.abs(g_t))
+        h_t = numerator / denominator
 
         # 2. System-2 Latent Thinking Attractor (Module 2)
-        q_t = h_t @ self.W_Q.T
-        k_t = h_t @ self.W_K.T
-        v_t = h_t @ self.W_V.T
+        q_t = h_t @ self.W_Q
+        k_t = h_t @ self.W_K
+        v_t = h_t @ self.W_V
 
         h_star = h_t
         for _ in range(self.k_rec):
@@ -151,8 +154,8 @@ class SutraXCognitiveLayerCUDA:
         # Holographic Readout Context: c_t = q_t @ S_t  (B, d)
         c_t = torch.bmm(q_t.unsqueeze(1), S_t).squeeze(1)
 
-        # 5. Residual LayerNorm
-        layer_out = layer_norm_cuda(h_proj + c_t)
+        # 5. Residual Connection + LayerNorm (Karpathy Identity Gradient Highway)
+        layer_out = layer_norm_cuda(x_t + h_proj + c_t)
 
         new_state = {
             "h_prev": h_t,
@@ -514,16 +517,16 @@ class SutraXTrainerCUDA:
 
             layer_in = flat_layer_inputs[l_idx]
 
-            # Exact analytical parameter gradients
-            dW_V = dh.T @ layer_in
-            dW_in = dh.T @ layer_in
+            # Exact analytical parameter gradients (Input.T @ grad)
+            dW_V = layer_in.T @ dh
+            dW_in = layer_in.T @ dh
 
-            dh_proj = dh @ layer.W_V
-            dW_Q = dh_proj.T @ layer_in
-            dW_K = dh.T @ (layer_in @ layer.W_Q)
+            dh_proj = dh @ layer.W_V.T
+            dW_Q = layer_in.T @ dh_proj
+            dW_K = layer_in.T @ dh
 
             h_prev_roll = torch.roll(layer_in, shifts=1, dims=0)
-            dW_rec = dh.T @ h_prev_roll
+            dW_rec = h_prev_roll.T @ dh
 
             # Sovereign AdamW updates for all active layer parameters
             layer_lr = self.current_lr * 0.5
@@ -547,9 +550,9 @@ class SutraXTrainerCUDA:
         h_rec = final_l_state["h_prev"]
         S_rec = final_l_state["mrhc_history"][0]
 
-        q_final = h_rec @ self.model.layers[-1].W_Q.T
+        q_final = h_rec @ self.model.layers[-1].W_Q
         mu_p = torch.bmm(S_rec, q_final.unsqueeze(-1)).squeeze(-1)
-        mu_q = h_rec @ self.model.layers[-1].W_mu_q.T
+        mu_q = h_rec @ self.model.layers[-1].W_mu_q
 
         # Gaussian KL divergence D_KL(mu_q || mu_p) normalized per coordinate dimension
         diff = torch.clamp(mu_q - mu_p, -100.0, 100.0)
@@ -596,7 +599,7 @@ def train_gpu(
     resume: bool = False,
     epochs: int = 50,
     batch_size: int = 16,
-    lr: float = 0.002,
+    lr: float = 0.001,
     seq_len: int = 48,
     dim: int = 128,
     layers: int = 4,
@@ -773,7 +776,7 @@ def main():
     parser.add_argument("--resume", action="store_true", help="Resume from existing .npz checkpoint")
     parser.add_argument("--epochs", type=int, default=50, help="Number of training epochs (default: 50)")
     parser.add_argument("--batch-size", type=int, default=16, help="Batch size (default: 16)")
-    parser.add_argument("--lr", type=float, default=0.002, help="Peak learning rate (default: 0.002)")
+    parser.add_argument("--lr", type=float, default=0.001, help="Peak learning rate (default: 0.001)")
     parser.add_argument("--seq-len", type=int, default=48, help="Sequence window length (default: 48)")
     parser.add_argument("--dim", type=int, default=128, help="Model dimension (default: 128)")
     parser.add_argument("--layers", type=int, default=4, help="Number of layers (default: 4)")

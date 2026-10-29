@@ -250,19 +250,18 @@ class SutraXTrainerNumPy:
             # Exact layer input representation for layer l_idx
             layer_in = flat_layer_inputs[l_idx]
 
-            # Distinct parameter gradients computed with exact layer activations
-            # Note: dh already incorporates the 1/N batch normalization from grad_logits
-            dW_V = dh.T @ layer_in
-            dW_in = dh.T @ layer_in
+            # Distinct parameter gradients computed with exact layer activations (Input.T @ grad)
+            dW_V = layer_in.T @ dh
+            dW_in = layer_in.T @ dh
 
             # Attractor Query and Key adjoint gradients
-            dh_proj = dh @ layer.attractor.W_V
-            dW_Q = dh_proj.T @ layer_in
-            dW_K = dh.T @ (layer_in @ layer.attractor.W_Q)
+            dh_proj = dh @ layer.attractor.W_V.T
+            dW_Q = layer_in.T @ dh_proj
+            dW_K = layer_in.T @ dh
 
             # Liquid ODE recurrent transition gradient
             h_prev_roll = np.roll(layer_in, shift=1, axis=0)
-            dW_rec = dh.T @ h_prev_roll
+            dW_rec = h_prev_roll.T @ dh
 
             # Sovereign AdamW updates for all active layer parameters
             self._adamw_step(layer.attractor.W_V, dW_V, f"l_{l_idx}_W_V", self.current_lr * 0.5, self.weight_decay)
