@@ -155,6 +155,16 @@ def train_pipeline(
 
     print(f"[*] Ingested Corpus: {data_path} ({len(corpus)} characters)")
 
+    # Clean slate if from scratch
+    if not resume:
+        for p in [weights_path, weights_path.replace(".npz", "_best.npz") if weights_path.endswith(".npz") else weights_path + "_best.npz"]:
+            if os.path.exists(p):
+                try:
+                    os.remove(p)
+                    print(f"[*] Clean slate: Purged old checkpoint {os.path.basename(p)}")
+                except Exception:
+                    pass
+
     # Step 1: Autonomous Scratch BPE Tokenizer Training / Loading
     tokenizer = SutraXTokenizer(vocab_size=vocab_size)
     if resume and os.path.exists(tokenizer_path):
