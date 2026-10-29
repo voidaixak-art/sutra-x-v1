@@ -132,13 +132,13 @@ class SutraXCognitiveLayerCUDA:
             s_c = torch.bmm(S_prev, q_t.unsqueeze(-1)).squeeze(-1)
             h_star = torch.tanh(h_t + s_c @ self.W_V)
 
-        # 3. Navya-Nyaya Manifold Projection (Module 4)
+        # 3. Navya-Nyaya Manifold Projection (Module 4, Step 4.4 Riemannian Projection)
         h_proj = h_star
         if nyaya_rules:
+            gamma_proj = 0.05  # Gentle ontological regularizer preserving semantic representation
             for r in nyaya_rules:
-                # Orthogonal projection: h_proj = h_proj - (h_proj . r) * r
                 coeff = torch.sum(h_proj * r.unsqueeze(0), dim=-1, keepdim=True)
-                h_proj = h_proj - coeff * r.unsqueeze(0)
+                h_proj = h_proj - gamma_proj * coeff * r.unsqueeze(0)
 
         # 4. Madhava-Ramanujan Holographic State Compression (Module 3)
         # Delta S = k_t^T @ v_t  (B, d, d)
@@ -585,11 +585,14 @@ class SutraXTrainerCUDA:
             dW_in = layer_in.T @ dh
             dh_proj = dh @ layer.W_V.T
             dW_Q = layer_in.T @ dh_proj
-            dW_V = dh_proj.T @ layer_in
+            dW_V = layer_in.T @ dh_proj
             dW_K = (layer_in @ layer.W_Q).T @ dh
 
-            h_prev_roll = torch.roll(layer_in, shifts=1, dims=0)
-            dW_rec = h_prev_roll.T @ dh
+            # Intra-sequence recurrent temporal shift (strictly no cross-batch leakage)
+            inp_seq = all_layer_inputs[l_idx]
+            h_prev_seq = torch.zeros_like(inp_seq)
+            h_prev_seq[:, 1:, :] = inp_seq[:, :-1, :]
+            dW_rec = h_prev_seq.reshape(-1, self.cfg.dim).T @ dh
 
             # Sovereign AdamW updates for all active layer parameters
             layer_lr = self.current_lr * 0.5
@@ -664,7 +667,7 @@ def train_gpu(
     retrain_tokenizer: bool = False,
     epochs: int = 6,
     batch_size: int = 16,
-    lr: float = 0.001,
+    lr: float = 0.0005,
     seq_len: int = 48,
     dim: int = 128,
     layers: int = 4,
@@ -843,7 +846,7 @@ def main():
     parser.add_argument("--retrain-tokenizer", action="store_true", help="Retrain BPE tokenizer on current corpus")
     parser.add_argument("--epochs", type=int, default=6, help="Number of training epochs (default: 6)")
     parser.add_argument("--batch-size", type=int, default=16, help="Batch size (default: 16)")
-    parser.add_argument("--lr", type=float, default=0.001, help="Peak learning rate (default: 0.001)")
+    parser.add_argument("--lr", type=float, default=0.0005, help="Peak learning rate (default: 0.0005)")
     parser.add_argument("--seq-len", type=int, default=48, help="Sequence window length (default: 48)")
     parser.add_argument("--dim", type=int, default=128, help="Model dimension (default: 128)")
     parser.add_argument("--layers", type=int, default=4, help="Number of layers (default: 4)")
