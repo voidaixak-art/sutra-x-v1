@@ -100,6 +100,19 @@ class SutraXGenerator:
         print(f"          - Vocabulary: {self.tokenizer.vocab_size} tokens")
         print(f"          - Active Knowledge Bank: {len(self.model.nyaya.rules)} Sutras")
 
+        self.use_cuda = False
+        try:
+            import torch
+            if torch.cuda.is_available():
+                from train_gpu import SutraXModelCUDA
+                self.device = torch.device("cuda")
+                self.cuda_model = SutraXModelCUDA(self.cfg, self.device)
+                self.cuda_model.load_from_npz(self.weights_path)
+                self.use_cuda = True
+                print(f"[*] Accelerated GPU Inference active on {torch.cuda.get_device_name(0)}")
+        except Exception:
+            self.use_cuda = False
+
     def sample_next_token(
         self,
         logits: np.ndarray,
@@ -199,6 +212,21 @@ class SutraXGenerator:
 
         if stream and echo_prompt:
             print(prompt, end="", flush=True)
+
+        if self.use_cuda:
+            gen_ids = self.cuda_model.generate(
+                prompt_ids=prompt_tokens,
+                max_new_tokens=max_new_tokens,
+                temperature=temperature,
+                top_k=top_k,
+                top_p=top_p,
+                repetition_penalty=repetition_penalty
+            )
+            new_ids = gen_ids[len(prompt_tokens):]
+            accumulated_text = self.tokenizer.decode(new_ids)
+            if stream:
+                print(accumulated_text)
+            return accumulated_text
 
         states = self.model.init_model_state(batch_size=1)
 

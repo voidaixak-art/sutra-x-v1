@@ -121,14 +121,14 @@ class System2AttractorNumPy:
         for k in range(cycles):
             # Step 2.1: Internal Query & Prior Readout
             # q_t^(k) = W_Q * h_t^(k)  => shape: (B, d)
-            q_k = h_curr @ self.W_Q.T
+            q_k = h_curr @ self.W_Q
 
             # mu_p^(k) = S_{t-1} * q_t^(k)
             # Batch matrix-vector multiplication: (B, d, d) @ (B, d, 1) -> (B, d)
             mu_p_k = np.einsum("bij,bj->bi", S_mat, q_k)
 
             # mu_q^(k) = W_{mu_q} * h_t^(k) + b_{mu_q}  => shape: (B, d)
-            mu_q_k = h_curr @ self.W_mu_q.T + self.b_mu_q
+            mu_q_k = h_curr @ self.W_mu_q + self.b_mu_q
 
             # Prediction error gap & energy tracking
             gap = mu_q_k - mu_p_k
@@ -140,9 +140,9 @@ class System2AttractorNumPy:
             h_curr = h_curr - step_eta * gap
 
         # Final projections after K_rec reasoning cycles
-        q_t = h_curr @ self.W_Q.T
-        k_t = h_curr @ self.W_K.T
-        v_t = h_curr @ self.W_V.T
+        q_t = h_curr @ self.W_Q
+        k_t = h_curr @ self.W_K
+        v_t = h_curr @ self.W_V
 
         if is_1d:
             return h_curr[0], q_t[0], k_t[0], v_t[0], energy_history

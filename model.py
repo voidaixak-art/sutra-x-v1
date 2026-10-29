@@ -141,8 +141,8 @@ class SutraXCognitiveLayerNumPy:
         else:
             c_t = np.einsum("bi,bij->bj", q_t, Phi_S_t)
 
-        # Step 2f: Residual LayerNorm
-        layer_out = layer_norm_np(h_proj + c_t)
+        # Step 2f: Residual LayerNorm (Karpathy Identity Gradient Highway)
+        layer_out = layer_norm_np(x_t + h_proj + c_t)
 
         new_state = {
             "h_prev": h_t,

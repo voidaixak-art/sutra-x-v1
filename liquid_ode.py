@@ -113,11 +113,11 @@ class LiquidODESolverNumPy:
             h_prev = h_prev[np.newaxis, :]
 
         # Step 1.1: Non-Linear Synaptic Drive g_t = tanh( W_in * x_t + W_rec * h_{t-1} + b_g )
-        drive = x_t @ self.W_in.T + h_prev @ self.W_rec.T + self.b_g
+        drive = x_t @ self.W_in + h_prev @ self.W_rec + self.b_g
         g_t = np.tanh(drive)
 
         # Step 1.2: Input-Dependent Liquid Time-Constant tau_t = softplus( W_tau * x_t + b_tau ) + tau_0
-        tau_logits = x_t @ self.W_tau.T + self.b_tau
+        tau_logits = x_t @ self.W_tau + self.b_tau
         tau_t = softplus_np(tau_logits) + self.tau_0
 
         # Step 1.3: Fused Semi-Implicit Euler Discrete-Time Update
