@@ -133,26 +133,29 @@ class ActiveInferenceNumPy:
 
     def nyaya_contradiction_loss(
         self,
-        energies: np.ndarray,
+        energies: Union[np.ndarray, List[float]],
         threshold: float = 0.0
     ) -> float:
         """
         Step 5.3: Navya-Nyaya Contradiction Penalty:
             L_Nyaya = sum_{i in Badha} max( 0, - E_Nyaya(v_i) )
         """
-        negative_energies = np.maximum(0.0, threshold - energies)
+        e_arr = np.asarray(energies, dtype=np.float32)
+        negative_energies = np.maximum(0.0, threshold - e_arr)
         return float(np.sum(negative_energies))
 
     def paninian_complexity_loss(
         self,
-        rules: List[np.ndarray]
+        rules: Union[List[np.ndarray], np.ndarray]
     ) -> float:
         """
         Step 5.4: Paninian Kolmogorov Complexity Regularization:
             K_Panini = sum_{m=1}^{M_sutra} ||R_m||_1
         """
-        if not rules:
+        if rules is None or len(rules) == 0:
             return 0.0
+        if isinstance(rules, np.ndarray):
+            return float(np.sum(np.abs(rules)))
         total_l1 = sum(float(np.sum(np.abs(R_m))) for R_m in rules)
         return total_l1
 
@@ -246,18 +249,22 @@ if HAS_TORCH:
 
         def nyaya_contradiction_loss(
             self,
-            energies: torch.Tensor,
+            energies: Union[torch.Tensor, List[float]],
             threshold: float = 0.0
         ) -> torch.Tensor:
+            if not isinstance(energies, torch.Tensor):
+                energies = torch.as_tensor(energies, dtype=torch.float32)
             negative_energies = F.relu(threshold - energies)
             return torch.sum(negative_energies)
 
         def paninian_complexity_loss(
             self,
-            rules: List[torch.Tensor]
+            rules: Union[List[torch.Tensor], torch.Tensor]
         ) -> torch.Tensor:
-            if not rules:
+            if rules is None or len(rules) == 0:
                 return torch.tensor(0.0)
+            if isinstance(rules, torch.Tensor):
+                return torch.sum(torch.abs(rules))
             return sum(torch.sum(torch.abs(r)) for r in rules)
 
         def forward(

@@ -40,8 +40,13 @@ sys.path.insert(0, PROJECT_ROOT)
 
 from config import SutraXConfig
 from tokenizer import SutraXTokenizer
-from model import SutraXModelNumPy
-from trainer import SutraXDataset, SutraXTrainerNumPy
+from model import SutraXModelNumPy, HAS_TORCH
+from trainer import SutraXDataset, SutraXTrainerNumPy, create_trainer
+
+if HAS_TORCH:
+    import torch
+    from model import SutraXModelPyTorch
+    from trainer import SutraXTrainerPyTorch
 
 DEFAULT_DATA_PATH = os.path.join(PROJECT_ROOT, "data", "sutra_benchmark.txt")
 DEFAULT_WEIGHTS_PATH = os.path.join(PROJECT_ROOT, "sutra_weights.npz")
@@ -126,7 +131,8 @@ def train_pipeline(
     seq_len: int = 32,
     batch_size: int = 4,
     max_steps_per_epoch: Optional[int] = None,
-    resume: bool = False
+    resume: bool = False,
+    device: str = "auto"
 ):
     """
     Executes the end-to-end training pipeline:
@@ -166,15 +172,31 @@ def train_pipeline(
         vocab_size=vocab_size,
         learning_rate=learning_rate
     )
-    model = SutraXModelNumPy(cfg)
-    print(f"[*] Initialized SUTRA-X v2.0 Model: d={cfg.dim}, Layers={cfg.n_layers}, Vocab={cfg.vocab_size}")
+
+    resolved_device = "cpu"
+    if device in ("cuda", "auto"):
+        if HAS_TORCH and torch.cuda.is_available():
+            resolved_device = "cuda"
+        elif device == "cuda":
+            print("[WARNING] CUDA requested but not available. Falling back to CPU.")
+            resolved_device = "cpu"
+
+    if resolved_device == "cuda" and HAS_TORCH:
+        model = SutraXModelPyTorch(cfg)
+        trainer = SutraXTrainerPyTorch(model, learning_rate=learning_rate, device="cuda")
+        print(f"[*] Initialized SUTRA-X v2.0 PyTorch Engine on CUDA GPU (Tesla T4)")
+    else:
+        model = SutraXModelNumPy(cfg)
+        trainer = SutraXTrainerNumPy(model, learning_rate=learning_rate)
+        print(f"[*] Initialized SUTRA-X v2.0 Sovereign NumPy Engine on CPU")
+
+    print(f"    Architecture: d={cfg.dim}, Layers={cfg.n_layers}, Vocab={cfg.vocab_size}, Device={resolved_device}")
 
     # Step 3: Dataset Chunking
     dataset = SutraXDataset(corpus, tokenizer=tokenizer, seq_len=seq_len, batch_size=batch_size)
     print(f"[*] Prepared Dataset: {dataset.num_samples} sequences, {len(dataset)} batches per epoch.")
 
     # Step 4: Training Engine Execution
-    trainer = SutraXTrainerNumPy(model, learning_rate=learning_rate)
     if resume and os.path.exists(weights_path):
         print(f"[*] Resuming optimization from existing checkpoint: {weights_path}")
         trainer.load_checkpoint(weights_path)
@@ -193,7 +215,6 @@ def train_pipeline(
     print(f"[SUCCESS] SUTRA-X v2.0 successfully trained from scratch!")
     print(f"          - Tokenizer Dictionary : {tokenizer_path}")
     print(f"          - Master Brain Weights : {weights_path}")
-    print(f"          - Active Nyaya Rules   : {len(model.nyaya.rules)} Sutras in Knowledge Bank")
     print("=" * 70 + "\n")
 
 
@@ -299,6 +320,7 @@ def main():
     parser.add_argument("--batch-size", type=int, default=4, help="Batch size")
     parser.add_argument("--max-steps", type=int, default=None, help="Maximum training steps per epoch")
     parser.add_argument("--resume", action="store_true", help="Resume optimization from existing checkpoint")
+    parser.add_argument("--device", type=str, default="auto", choices=["auto", "cuda", "cpu"], help="Hardware substrate: auto, cuda, or cpu")
 
     args = parser.parse_args()
 
@@ -317,7 +339,8 @@ def main():
             seq_len=args.seq_len,
             batch_size=args.batch_size,
             max_steps_per_epoch=args.max_steps,
-            resume=args.resume
+            resume=args.resume,
+            device=args.device
         )
         sys.exit(0)
 

@@ -93,9 +93,7 @@ class SutraXGenerator:
             k_rec=self.k_rec
         )
         self.model = SutraXModelNumPy(self.cfg)
-
-        trainer_loader = SutraXTrainerNumPy(self.model)
-        trainer_loader.load_checkpoint(self.weights_path)
+        self.model.load_from_npz(self.weights_path)
         print(f"[SUCCESS] SUTRA-X Cognitive Engine fully loaded into memory!")
         print(f"          - Vocabulary: {self.tokenizer.vocab_size} tokens")
         print(f"          - Active Knowledge Bank: {len(self.model.nyaya.rules)} Sutras")
@@ -104,9 +102,9 @@ class SutraXGenerator:
         try:
             import torch
             if torch.cuda.is_available():
-                from train_gpu import SutraXModelCUDA
+                from model import SutraXModelPyTorch
                 self.device = torch.device("cuda")
-                self.cuda_model = SutraXModelCUDA(self.cfg, self.device)
+                self.cuda_model = SutraXModelPyTorch(self.cfg).to(self.device)
                 self.cuda_model.load_from_npz(self.weights_path)
                 self.use_cuda = True
                 print(f"[*] Accelerated GPU Inference active on {torch.cuda.get_device_name(0)}")
@@ -214,10 +212,12 @@ class SutraXGenerator:
             print(prompt, end="", flush=True)
 
         if self.use_cuda:
-            states = self.cuda_model.init_model_state(1)
+            import torch
+            states = self.cuda_model.init_model_state(1, device=self.device)
             # Step 1: Prompt Warm-Up Phase on CUDA
             for token_id in prompt_tokens[:-1]:
-                _, states = self.cuda_model.forward_step(token_id, states)
+                t_in = torch.tensor([token_id], device=self.device, dtype=torch.long)
+                _, states, _ = self.cuda_model.forward_step(t_in, states, apply_badha=False)
         else:
             states = self.model.init_model_state(batch_size=1)
             # Step 1: Prompt Warm-Up Phase on CPU NumPy
@@ -232,7 +232,10 @@ class SutraXGenerator:
         # Step 2: Autoregressive Generation Loop with Real-Time Streaming
         for _ in range(max_new_tokens):
             if self.use_cuda:
-                step_logits, states = self.cuda_model.forward_step(curr_token, states)
+                import torch
+                t_in = torch.tensor([curr_token], device=self.device, dtype=torch.long)
+                logits, states, _ = self.cuda_model.forward_step(t_in, states, apply_badha=True)
+                step_logits = logits[0].detach().cpu().numpy()
             else:
                 logits, states, _ = self.model.forward_step(curr_token, states, apply_badha=True)
                 step_logits = logits[0].copy()

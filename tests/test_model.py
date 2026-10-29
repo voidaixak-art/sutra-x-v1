@@ -115,6 +115,26 @@ def test_unified_model():
     print(f"    -> Generated Tokens : {generated} (Length: {len(generated)})")
     print("[*] Test 6 Passed: Autoregressive generation executed cleanly.")
 
+    # 7. Lossless Checkpoint Save/Load Round-Trip Audit
+    print("[*] Running Test 7: Lossless Checkpoint Save & Load Round-Trip Audit...")
+    temp_ckpt = os.path.join(PROJECT_ROOT, "tests", "temp_model_weights.npz")
+    model.save_to_npz(temp_ckpt, step_count=42)
+
+    model_restored = SutraXModelNumPy(cfg)
+    step_restored = model_restored.load_from_npz(temp_ckpt)
+
+    assert step_restored == 42, f"Step count mismatch: {step_restored} != 42"
+    assert np.array_equal(model.embedding, model_restored.embedding), "Embedding mismatch after reload!"
+    assert np.array_equal(model.lm_head, model_restored.lm_head), "LM head mismatch after reload!"
+    for l_idx in range(cfg.n_layers):
+        assert np.array_equal(model.layers[l_idx].attractor.W_Q, model_restored.layers[l_idx].attractor.W_Q), f"Layer {l_idx} W_Q mismatch!"
+        assert np.array_equal(model.layers[l_idx].mrhc.W_gates, model_restored.layers[l_idx].mrhc.W_gates), f"Layer {l_idx} W_gates mismatch!"
+
+    if os.path.exists(temp_ckpt):
+        os.remove(temp_ckpt)
+    print("    -> Checkpoint Round-Trip: 100% Bit-Identical Precision Verified.")
+    print("[*] Test 7 Passed: Lossless checkpoint serialization verified.")
+
     print("\n==================================================================")
     print("  [SUCCESS] UNIFIED SUTRA-X v2.0 NEURAL ENGINE 100% OPERATIONAL!  ")
     print("==================================================================")

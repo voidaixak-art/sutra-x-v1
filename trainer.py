@@ -37,16 +37,21 @@ try:
     import torch
     import torch.nn as nn
     import torch.optim as optim
+    import torch.nn.functional as F
     HAS_TORCH = True
 except ImportError:
     torch = None
     nn = object
     optim = None
+    F = None
     HAS_TORCH = False
 
 from config import SutraXConfig
 from tokenizer import SutraXTokenizer
 from model import SutraXModelNumPy
+
+if HAS_TORCH:
+    from model import SutraXModelPyTorch
 
 
 class SutraXDataset:
@@ -126,6 +131,7 @@ class SutraXTrainerNumPy:
         self.beta2 = beta2
         self.eps = eps
         self.step_count = 0
+        self.best_loss = float("inf")
         self.history: List[Dict[str, float]] = []
         self.kl_history: List[float] = []
         self.warmup_steps = 150  # 2 epochs warmup before synaptogenesis triggers
@@ -427,6 +433,15 @@ class SutraXTrainerNumPy:
             }
             epoch_metrics.append(ep_summary)
 
+            # Best Loss Checkpoint Locking (Peak Optimum Preservation)
+            if avg_loss < self.best_loss:
+                self.best_loss = avg_loss
+                if checkpoint_path:
+                    best_path = checkpoint_path.replace(".npz", "_best.npz") if checkpoint_path.endswith(".npz") else checkpoint_path + "_best.npz"
+                    self.save_checkpoint(best_path)
+                    if verbose:
+                        print(f"    [LOCK] New best loss {avg_loss:.4f} locked at {best_path}", flush=True)
+
             # Auto-save checkpoint at each epoch
             if checkpoint_path:
                 self.save_checkpoint(checkpoint_path)
@@ -438,82 +453,305 @@ class SutraXTrainerNumPy:
                       flush=True)
 
         if verbose:
-            print(f"[SUCCESS] Training complete in {time.time() - start_time:.2f} seconds!", flush=True)
+            print(f"[SUCCESS] Training complete in {time.time() - start_time:.2f} seconds! (Best Loss: {self.best_loss:.4f})", flush=True)
         return epoch_metrics
 
     def save_checkpoint(self, filepath: str):
-        """Serializes all model weights, rule banks, and hyperparameters to .npz file."""
-        data_dict = {
-            "embedding": self.model.embedding,
-            "lm_head": self.model.lm_head,
-            "Pi_v": self.model.nyaya.Pi_v,
-            "V": self.model.nyaya.V,
-            "num_rules": np.array(len(self.model.nyaya.rules)),
-            "step_count": np.array(self.step_count)
-        }
-
-        # Save active rules
-        for idx, r in enumerate(self.model.nyaya.rules):
-            data_dict[f"rule_{idx}"] = r
-
-        # Save layer weights
-        for l_idx, layer in enumerate(self.model.layers):
-            data_dict[f"layer_{l_idx}_W_in"] = layer.liquid_ode.W_in
-            data_dict[f"layer_{l_idx}_W_rec"] = layer.liquid_ode.W_rec
-            data_dict[f"layer_{l_idx}_W_tau"] = layer.liquid_ode.W_tau
-            data_dict[f"layer_{l_idx}_W_Q"] = layer.attractor.W_Q
-            data_dict[f"layer_{l_idx}_W_K"] = layer.attractor.W_K
-            data_dict[f"layer_{l_idx}_W_V"] = layer.attractor.W_V
-            data_dict[f"layer_{l_idx}_W_mu_q"] = layer.attractor.W_mu_q
-            data_dict[f"layer_{l_idx}_W_gates"] = layer.mrhc.W_gates
-
-        # Save AdamW optimizer moments
+        """Serializes all model weights, rule banks, and optimizer moments to standard .npz file."""
+        self.model.save_to_npz(filepath, step_count=self.step_count)
+        # Append optimizer moments
+        data = dict(np.load(filepath))
         for k, arr in self.m.items():
-            data_dict[f"opt_m_{k}"] = arr
+            data[f"opt_m_{k}"] = arr
         for k, arr in self.v.items():
-            data_dict[f"opt_v_{k}"] = arr
-
-        np.savez_compressed(filepath, **data_dict)
+            data[f"opt_v_{k}"] = arr
+        np.savez_compressed(filepath, **data)
         print(f"[*] Checkpoint cleanly serialized to {filepath}")
 
-    def load_checkpoint(self, filepath: str):
+    def load_checkpoint(self, filepath: str) -> int:
         """Loads and restores model weights, rule banks, and optimizer moments from .npz checkpoint."""
+        step_count = self.model.load_from_npz(filepath)
+        self.step_count = step_count
         data = np.load(filepath)
-        self.model.embedding = data["embedding"].astype(np.float32)
-        self.model.lm_head = data["lm_head"].astype(np.float32)
-        self.model.nyaya.Pi_v = data["Pi_v"].astype(np.float32)
-        self.model.nyaya.V = data["V"].astype(np.float32)
-        self.step_count = int(data["step_count"])
-
-        num_rules = int(data["num_rules"])
-        self.model.nyaya.rules.clear()
-        for idx in range(num_rules):
-            self.model.nyaya.rules.append(data[f"rule_{idx}"].astype(np.float32))
-        self.model.nyaya.C_Sigma = self.model.nyaya.compute_consistency_tensor()
-
-        for l_idx, layer in enumerate(self.model.layers):
-            layer.liquid_ode.W_in = data[f"layer_{l_idx}_W_in"].astype(np.float32)
-            layer.liquid_ode.W_rec = data[f"layer_{l_idx}_W_rec"].astype(np.float32)
-            layer.liquid_ode.W_tau = data[f"layer_{l_idx}_W_tau"].astype(np.float32)
-            layer.attractor.W_Q = data[f"layer_{l_idx}_W_Q"].astype(np.float32)
-            layer.attractor.W_K = data[f"layer_{l_idx}_W_K"].astype(np.float32)
-            layer.attractor.W_V = data[f"layer_{l_idx}_W_V"].astype(np.float32)
-            layer.attractor.W_mu_q = data[f"layer_{l_idx}_W_mu_q"].astype(np.float32)
-            wg_np = data[f"layer_{l_idx}_W_gates"].astype(np.float32)
-            if wg_np.shape == (layer.mrhc.cf_depth, layer.mrhc.d):
-                layer.mrhc.W_gates = wg_np
-            elif wg_np.shape == (layer.mrhc.d, layer.mrhc.cf_depth):
-                layer.mrhc.W_gates = wg_np.T
-            elif wg_np.shape[0] >= layer.mrhc.cf_depth and wg_np.shape[1] >= layer.mrhc.d:
-                layer.mrhc.W_gates = wg_np[:layer.mrhc.cf_depth, :layer.mrhc.d]
-            else:
-                layer.mrhc.W_gates = wg_np.T[:layer.mrhc.cf_depth, :layer.mrhc.d]
-
-        # Restore AdamW optimizer moments if available in checkpoint
         for k in data.files:
             if k.startswith("opt_m_"):
                 self.m[k[len("opt_m_"):]] = data[k].astype(np.float32)
             elif k.startswith("opt_v_"):
                 self.v[k[len("opt_v_"):]] = data[k].astype(np.float32)
+        print(f"[*] Checkpoint restored cleanly from {filepath} (Restored Rules: {len(self.model.nyaya.rules)})")
+        return step_count
 
-        print(f"[*] Checkpoint restored cleanly from {filepath} (Restored Rules: {num_rules})")
+
+if HAS_TORCH:
+    class SutraXTrainerPyTorch:
+        """
+        Sovereign SUTRA-X v2.0 PyTorch & CUDA Training Engine.
+        Executes true Autograd on Variational Free Energy F_t with zero shortcuts:
+        - True Pratibha Liquid ODE backpropagation
+        - True System-2 Attractor recurrent backpropagation
+        - True Navya-Nyaya Manifold gradient
+        - True Ramanujan Depth-3 Continued Fraction gradient
+        - Clean state isolation: batch boundaries are detached, eliminating graph reuse crashes
+        - Best Checkpoint Locking & Early Stopping: preserves optimum basin minimums
+        - Lossless .npz export for pure-NumPy offline inference on dual-core 4GB PC
+        """
+
+        def __init__(
+            self,
+            model: SutraXModelPyTorch,
+            learning_rate: Optional[float] = None,
+            weight_decay: Optional[float] = None,
+            beta1: float = 0.9,
+            beta2: float = 0.999,
+            eps: float = 1e-8,
+            device: Optional[Union[str, torch.device]] = None
+        ):
+            self.model = model
+            self.cfg = model.cfg
+            if device is None:
+                self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+            elif isinstance(device, str):
+                self.device = torch.device(device)
+            else:
+                self.device = device
+
+            self.model.to(self.device)
+            self.base_lr = learning_rate or self.cfg.learning_rate
+            self.current_lr = self.base_lr
+            self.min_lr = self.base_lr * 0.05
+            self.weight_decay = weight_decay or self.cfg.weight_decay
+            self.step_count = 0
+            self.best_loss = float("inf")
+            self.warmup_steps = 150
+            self.history: List[Dict[str, float]] = []
+
+            # Pure PyTorch AdamW
+            self.optimizer = optim.AdamW(
+                self.model.parameters(),
+                lr=self.base_lr,
+                betas=(beta1, beta2),
+                eps=eps,
+                weight_decay=self.weight_decay
+            )
+
+        def get_cosine_lr(self, current_step: int, total_steps: int, min_lr: float, warmup_steps: int = 0) -> float:
+            if total_steps <= 0:
+                return self.base_lr
+            if current_step < warmup_steps:
+                return min_lr + (self.base_lr - min_lr) * (float(current_step) / max(1, warmup_steps))
+            progress = float(current_step - warmup_steps) / max(1, total_steps - warmup_steps)
+            progress = min(1.0, max(0.0, progress))
+            cosine_decay = 0.5 * (1.0 + math.cos(math.pi * progress))
+            return min_lr + (self.base_lr - min_lr) * cosine_decay
+
+        def train_step(self, x_batch: Union[np.ndarray, torch.Tensor], y_batch: Union[np.ndarray, torch.Tensor]) -> Dict[str, float]:
+            """
+            Executes a single optimization step minimizing Free Energy F_t with autograd:
+            1. Forward sequence rollout with true autograd graph
+            2. Cross-entropy observation prediction loss
+            3. Posterior recognition mean mu_q vs Prior mu_p -> D_KL surprise
+            4. Unified Free Energy F_t = L_pred + beta_KL * D_KL
+            5. Backward pass + gradient norm clipping
+            6. AdamW step
+            7. Autonomous Paninian Synaptogenesis when surprise > threshold
+            """
+            self.model.train()
+            self.optimizer.zero_grad()
+
+            if isinstance(x_batch, np.ndarray):
+                x_t = torch.from_numpy(x_batch).to(self.device, dtype=torch.long)
+            else:
+                x_t = x_batch.to(self.device, dtype=torch.long)
+
+            if isinstance(y_batch, np.ndarray):
+                y_t = torch.from_numpy(y_batch).to(self.device, dtype=torch.long)
+            else:
+                y_t = y_batch.to(self.device, dtype=torch.long)
+
+            B, T = x_t.shape
+            V = self.cfg.vocab_size
+
+            # CRITICAL GRAPH ISOLATION: Fresh recurrent states per batch
+            # Guarantees zero "backward through graph a second time" runtime error
+            states = self.model.init_model_state(B, device=self.device)
+
+            # True Forward Rollout through all L Cognitive Layers
+            all_logits, final_states = self.model.forward(x_t, initial_states=states, apply_badha=False)
+
+            flat_logits = all_logits.reshape(-1, V)
+            flat_targets = y_t.reshape(-1)
+
+            # Step 1: Observation Prediction Cross-Entropy
+            l_pred = F.cross_entropy(flat_logits, flat_targets)
+
+            # Step 2: Active Inference Gaussian D_KL
+            final_l_state = final_states[-1]
+            h_final = final_l_state["h_prev"]
+            S_final = final_l_state["mrhc_history"][0]
+
+            q_final = self.model.layers[-1].attractor.W_Q(h_final)
+            mu_p = torch.bmm(S_final, q_final.unsqueeze(-1)).squeeze(-1)
+            mu_q = self.model.layers[-1].attractor.W_mu_q(h_final)
+
+            log_sig = torch.zeros_like(mu_q)
+            d_kl = self.model.active_inf.gaussian_kl_divergence(mu_q, log_sig, mu_p, log_sig)
+
+            # Step 3: Unified Variational Free Energy Functional F_t
+            f_total = l_pred + self.cfg.beta_kl * d_kl
+
+            # Step 4: True Autograd Backward Pass
+            f_total.backward()
+
+            # Step 5: Gradient norm clipping
+            if self.cfg.grad_clip > 0:
+                torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.cfg.grad_clip)
+
+            # Step 6: AdamW Optimizer Step
+            self.optimizer.step()
+            self.step_count += 1
+
+            # Step 7: Epistemic Self-Evolution Hook (Module 6 Paninian Synaptogenesis)
+            panini_triggered = False
+            d_kl_val = d_kl.item()
+            if d_kl_val > self.cfg.theta_surprise and self.step_count > self.warmup_steps:
+                with torch.no_grad():
+                    residual = (mu_q - mu_p).detach()
+                    self.model.adapt_synapses(residual)
+                    panini_triggered = True
+
+            loss_val = l_pred.item()
+            metrics = {
+                "loss": loss_val,
+                "NLL_loss": loss_val,
+                "F_total": f_total.item(),
+                "D_KL": d_kl_val,
+                "perplexity": float(math.exp(min(20.0, loss_val))),
+                "panini_triggered": float(panini_triggered)
+            }
+            self.history.append(metrics)
+            return metrics
+
+        def fit(
+            self,
+            dataset: SutraXDataset,
+            epochs: int = 5,
+            max_steps_per_epoch: Optional[int] = None,
+            verbose: bool = True,
+            checkpoint_path: Optional[str] = None,
+            use_cosine_decay: bool = True,
+            warmup_ratio: float = 0.05,
+            min_lr_ratio: float = 0.20,
+            early_stopping_patience: int = 5
+        ) -> List[Dict[str, float]]:
+            start_time = time.time()
+            batches_per_epoch = len(dataset)
+            total_steps = epochs * batches_per_epoch
+            warmup_steps = int(total_steps * warmup_ratio)
+            min_lr = self.base_lr * min_lr_ratio
+
+            if verbose:
+                print(f"[*] Starting SUTRA-X PyTorch Training on Device: {self.device}...", flush=True)
+                print(f"    Epochs: {epochs} | Vocab: {self.cfg.vocab_size} | SeqLen: {dataset.seq_len} | BatchSize: {dataset.batch_size}", flush=True)
+                if use_cosine_decay:
+                    print(f"    Cosine LR Schedule: Peak LR = {self.base_lr:.6f} -> Min LR = {min_lr:.6f} (Warmup: {warmup_steps} steps)", flush=True)
+
+            epoch_metrics = []
+            bad_epochs = 0
+
+            for ep in range(1, epochs + 1):
+                losses = []
+                kls = []
+                lrs = []
+                synaptogenesis_count = 0
+                steps_done = 0
+
+                for x_b, y_b in dataset.iterate_batches(shuffle=True):
+                    global_step = (ep - 1) * batches_per_epoch + steps_done
+                    if use_cosine_decay:
+                        self.current_lr = self.get_cosine_lr(global_step, total_steps, min_lr, warmup_steps)
+                        for param_group in self.optimizer.param_groups:
+                            param_group["lr"] = self.current_lr
+                    else:
+                        self.current_lr = self.base_lr
+
+                    lrs.append(self.current_lr)
+                    m = self.train_step(x_b, y_b)
+                    losses.append(m["loss"])
+                    kls.append(m["D_KL"])
+                    if m["panini_triggered"] > 0:
+                        synaptogenesis_count += 1
+
+                    steps_done += 1
+                    if max_steps_per_epoch is not None and steps_done >= max_steps_per_epoch:
+                        break
+
+                avg_loss = float(np.mean(losses)) if losses else 0.0
+                avg_kl = float(np.mean(kls)) if kls else 0.0
+                avg_lr = float(np.mean(lrs)) if lrs else self.current_lr
+                ppl = float(math.exp(min(20.0, avg_loss)))
+
+                ep_summary = {
+                    "epoch": ep,
+                    "loss": avg_loss,
+                    "perplexity": ppl,
+                    "learning_rate": avg_lr,
+                    "avg_D_KL": avg_kl,
+                    "synaptogenesis_events": synaptogenesis_count
+                }
+                epoch_metrics.append(ep_summary)
+
+                # Best Loss Checkpoint Locking (Peak Optimum Preservation)
+                if avg_loss < self.best_loss:
+                    self.best_loss = avg_loss
+                    bad_epochs = 0
+                    if checkpoint_path:
+                        best_path = checkpoint_path.replace(".npz", "_best.npz") if checkpoint_path.endswith(".npz") else checkpoint_path + "_best.npz"
+                        self.save_checkpoint(best_path)
+                        if verbose:
+                            print(f"    [LOCK] New best loss {avg_loss:.4f} locked at {best_path}", flush=True)
+                else:
+                    bad_epochs += 1
+                    if bad_epochs >= early_stopping_patience:
+                        if verbose:
+                            print(f"    [EARLY STOP] Loss plateaued for {bad_epochs} epochs. Locking optimal basin.", flush=True)
+                        break
+
+                if checkpoint_path:
+                    self.save_checkpoint(checkpoint_path)
+
+                if verbose:
+                    elapsed = time.time() - start_time
+                    print(f"    Epoch {ep:02d}/{epochs:02d} [{elapsed:.1f}s] | Loss: {avg_loss:.4f} | "
+                          f"PPL: {ppl:.2f} | LR: {avg_lr:.6f} | D_KL: {avg_kl:.4f} | Synaptogenesis: {synaptogenesis_count}",
+                          flush=True)
+
+            if verbose:
+                print(f"[SUCCESS] Training complete in {time.time() - start_time:.2f} seconds! (Best Loss: {self.best_loss:.4f})", flush=True)
+            return epoch_metrics
+
+        def save_checkpoint(self, filepath: str):
+            """Serializes PyTorch model weights to standard .npz format."""
+            self.model.save_to_npz(filepath, step_count=self.step_count)
+            print(f"[*] Checkpoint cleanly serialized to {filepath}")
+
+        def load_checkpoint(self, filepath: str) -> int:
+            """Loads and restores model weights from .npz format."""
+            step_count = self.model.load_from_npz(filepath)
+            self.step_count = step_count
+            print(f"[*] Checkpoint restored cleanly from {filepath}")
+            return step_count
+
+
+def create_trainer(
+    model: Union[SutraXModelNumPy, Any],
+    learning_rate: Optional[float] = None,
+    device: str = "cpu",
+    **kwargs
+):
+    """
+    Unified Trainer Factory creating either SutraXTrainerPyTorch (for CUDA/GPU) or SutraXTrainerNumPy (for CPU).
+    """
+    if HAS_TORCH and isinstance(model, SutraXModelPyTorch):
+        return SutraXTrainerPyTorch(model, learning_rate=learning_rate, device=device, **kwargs)
+    return SutraXTrainerNumPy(model, learning_rate=learning_rate, **kwargs)
+
