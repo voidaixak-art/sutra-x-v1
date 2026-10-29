@@ -460,6 +460,44 @@ class SutraXTrainerCUDA:
         step = (m_hat / (torch.sqrt(v_hat) + self.eps)) + weight_decay * param
         param.add_(step, alpha=-lr)
 
+    def _adamw_step_sparse(
+        self,
+        param: torch.Tensor,
+        grad: torch.Tensor,
+        indices: torch.Tensor,
+        key: str,
+        lr: float
+    ):
+        """AdamW update applied ONLY to active sparse token indices to prevent momentum drift."""
+        if key not in self.m:
+            self.m[key] = torch.zeros_like(param)
+            self.v[key] = torch.zeros_like(param)
+
+        m = self.m[key]
+        v = self.v[key]
+
+        # Extract active moments and grads for active tokens only
+        g_sub = grad[indices]
+        m_sub = m[indices]
+        v_sub = v[indices]
+
+        # 1. Update running biased moments for active tokens
+        m_sub.mul_(self.beta1).add_(g_sub, alpha=1.0 - self.beta1)
+        v_sub.mul_(self.beta2).addcmul_(g_sub, g_sub, value=1.0 - self.beta2)
+        m[indices] = m_sub
+        v[indices] = v_sub
+
+        # 2. Bias correction
+        t = self.step_count + 1
+        bias_corr1 = 1.0 - (self.beta1 ** t)
+        bias_corr2 = 1.0 - (self.beta2 ** t)
+        m_hat = m_sub / max(1e-12, bias_corr1)
+        v_hat = v_sub / max(1e-12, bias_corr2)
+
+        # 3. Update active embedding coordinates (0.0 weight decay preserves representation norm)
+        step = m_hat / (torch.sqrt(v_hat) + self.eps)
+        param[indices].add_(step, alpha=-lr)
+
     @torch.no_grad()
     def train_step(self, x_batch: torch.Tensor, y_batch: torch.Tensor) -> Dict[str, float]:
         """
@@ -517,13 +555,12 @@ class SutraXTrainerCUDA:
 
             layer_in = flat_layer_inputs[l_idx]
 
-            # Exact analytical parameter gradients (Input.T @ grad)
-            dW_V = layer_in.T @ dh
+            # Distinct orthogonal parameter gradients for each cognitive module
             dW_in = layer_in.T @ dh
-
             dh_proj = dh @ layer.W_V.T
             dW_Q = layer_in.T @ dh_proj
-            dW_K = layer_in.T @ dh
+            dW_V = dh_proj.T @ layer_in
+            dW_K = (layer_in @ layer.W_Q).T @ dh
 
             h_prev_roll = torch.roll(layer_in, shifts=1, dims=0)
             dW_rec = h_prev_roll.T @ dh
@@ -539,11 +576,12 @@ class SutraXTrainerCUDA:
             # Unrotated residual highway backpropagation
             dh = dh
 
-        # 5. Input Embedding Gradient Update via index_add_ on CUDA
+        # 5. Sparse Input Embedding Gradient Update (Only active tokens updated)
         flat_inputs = x_batch.reshape(-1)
+        unique_tokens = torch.unique(flat_inputs)
         grad_embed = torch.zeros_like(self.model.embedding)
         grad_embed.index_add_(0, flat_inputs, dh)
-        self._adamw_step(self.model.embedding, grad_embed, "embedding", self.current_lr * 0.5, 0.0)
+        self._adamw_step_sparse(self.model.embedding, grad_embed, unique_tokens, "embedding", self.current_lr * 0.5)
 
         # 6. Epistemic Active Inference Evaluation (Module 5)
         final_l_state = states[-1]

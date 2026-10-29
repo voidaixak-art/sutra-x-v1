@@ -250,14 +250,12 @@ class SutraXTrainerNumPy:
             # Exact layer input representation for layer l_idx
             layer_in = flat_layer_inputs[l_idx]
 
-            # Distinct parameter gradients computed with exact layer activations (Input.T @ grad)
-            dW_V = layer_in.T @ dh
+            # Distinct orthogonal parameter gradients for each cognitive module
             dW_in = layer_in.T @ dh
-
-            # Attractor Query and Key adjoint gradients
             dh_proj = dh @ layer.attractor.W_V.T
             dW_Q = layer_in.T @ dh_proj
-            dW_K = layer_in.T @ dh
+            dW_V = dh_proj.T @ layer_in
+            dW_K = (layer_in @ layer.attractor.W_Q).T @ dh
 
             # Liquid ODE recurrent transition gradient
             h_prev_roll = np.roll(layer_in, shift=1, axis=0)
@@ -273,11 +271,31 @@ class SutraXTrainerNumPy:
             # Backpropagate gradient to preceding layer with clean residual highway
             dh = dh
 
-        # Gradient update to token input embeddings via AdamW (0.0 weight decay to preserve representation norms)
+        # Sparse gradient update to active token embeddings via AdamW
         flat_inputs = x_batch.reshape(-1)
+        unique_tokens = np.unique(flat_inputs)
         grad_embed = np.zeros_like(self.model.embedding)
         np.add.at(grad_embed, flat_inputs, dh)
-        self._adamw_step(self.model.embedding, grad_embed, "embedding", self.current_lr * 0.5, 0.0)
+
+        if "embedding" not in self.m:
+            self.m["embedding"] = np.zeros_like(self.model.embedding)
+            self.v["embedding"] = np.zeros_like(self.model.embedding)
+        m_emb = self.m["embedding"]
+        v_emb = self.v["embedding"]
+
+        # Only update moments and parameters for unique active tokens
+        g_sub = grad_embed[unique_tokens]
+        m_emb[unique_tokens] = self.beta1 * m_emb[unique_tokens] + (1.0 - self.beta1) * g_sub
+        v_emb[unique_tokens] = self.beta2 * v_emb[unique_tokens] + (1.0 - self.beta2) * (g_sub ** 2)
+
+        t = self.step_count + 1
+        bias_corr1 = 1.0 - (self.beta1 ** t)
+        bias_corr2 = 1.0 - (self.beta2 ** t)
+        m_hat = m_emb[unique_tokens] / max(1e-12, bias_corr1)
+        v_hat = v_emb[unique_tokens] / max(1e-12, bias_corr2)
+
+        step = m_hat / (np.sqrt(v_hat) + self.eps)
+        self.model.embedding[unique_tokens] -= (self.current_lr * 0.5) * step
 
         # Active Inference Epistemic Evaluation
         final_l_state = states[-1]
