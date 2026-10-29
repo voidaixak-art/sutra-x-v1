@@ -29,7 +29,7 @@
 | **प्रोजेक्ट के सभी 11 टेस्ट रन करना** | `python main.py --test` |
 | **चेकपॉइंट से आगे की ट्रेनिंग (20 Epochs)** | `python main.py --train --data data/sutra_master_corpus.txt --epochs 20 --lr 0.001 --vocab-size 1024 --resume` |
 | **बड़ी ट्रेनिंग (50 Epochs)** | `python main.py --train --data data/sutra_master_corpus.txt --epochs 50 --lr 0.001 --vocab-size 1024 --resume` |
-| **शून्य से नई ट्रेनिंग (Fresh Start)** | `python main.py --train --data data/sutra_master_corpus.txt --epochs 25 --lr 0.001 --vocab-size 1024` |
+| **Google Colab T4 GPU ट्रेनिंग (50 Epochs in ~2 mins)** | `python train_gpu.py --data data/sutra_knowledge_universe.txt --epochs 50 --batch-size 16 --lr 0.002 --seq-len 48` |
 | **वर्तमान चेकपॉइंट स्टेटस चेक करना** | `python -c "import numpy as np, os, time; d=np.load('sutra_weights.npz'); print('Steps:', int(d['step_count']), '| Saved:', time.ctime(os.path.getmtime('sutra_weights.npz')))"` |
 | **गिटहब पर नया कोड व वेट्स पुश करना** | `git add .; git commit -m "update"; git push origin master` |
 

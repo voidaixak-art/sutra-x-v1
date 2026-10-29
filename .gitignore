@@ -6,5 +6,6 @@ __pycache__/
 *.json
 !data/sutra_tokenizer.json
 !data/*.txt
+*backup*.txt
 *backup*.npz
 *.zip
