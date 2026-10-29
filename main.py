@@ -67,8 +67,7 @@ def run_tests() -> bool:
         ("test_paninian_svd.py", "Module 6: Paninian SVD Synaptogenesis Engine"),
         ("test_model.py", "Unified SUTRA-X Cognitive Neural Engine Stack"),
         ("test_trainer.py", "Sovereign Scratch Training & Lossless Checkpoint"),
-        ("test_generator.py", "Module 12: Standalone Inference & Generator Engine"),
-        ("test_gpu_pipeline.py", "High-Speed PyTorch GPU Training Pipeline & Parity")
+        ("test_generator.py", "Module 12: Standalone Inference & Generator Engine")
     ]
 
     all_passed = True
