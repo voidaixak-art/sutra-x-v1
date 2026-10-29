@@ -87,8 +87,8 @@ class SutraXCognitiveLayerCUDA:
         self.W_V = torch.randn(self.d, self.d, device=device, dtype=torch.float32) * scale
         self.W_mu_q = torch.randn(self.d, self.d, device=device, dtype=torch.float32) * scale
 
-        # Module 3: Madhava-Ramanujan Memory gating weights
-        self.W_gates = torch.randn(3 * self.d, 3, device=device, dtype=torch.float32) * scale
+        # Module 3: Madhava-Ramanujan Memory gating weights (cf_depth=3, dim=128)
+        self.W_gates = torch.randn(3, self.d, device=device, dtype=torch.float32) * scale
 
     def init_layer_state(self, batch_size: int) -> Dict[str, Any]:
         """Initializes recurrent state tensors on GPU."""
@@ -312,7 +312,15 @@ class SutraXModelCUDA:
             if f"layer_{l_idx}_W_mu_q" in data:
                 layer.W_mu_q.copy_(torch.from_numpy(data[f"layer_{l_idx}_W_mu_q"].astype(np.float32)).to(self.device))
             if f"layer_{l_idx}_W_gates" in data:
-                layer.W_gates.copy_(torch.from_numpy(data[f"layer_{l_idx}_W_gates"].astype(np.float32)).to(self.device))
+                wg_np = data[f"layer_{l_idx}_W_gates"].astype(np.float32)
+                if wg_np.shape == (3, self.d):
+                    layer.W_gates.copy_(torch.from_numpy(wg_np).to(self.device))
+                elif wg_np.shape == (self.d, 3):
+                    layer.W_gates.copy_(torch.from_numpy(wg_np.T).to(self.device))
+                elif wg_np.shape[0] >= 3 and wg_np.shape[1] >= self.d:
+                    layer.W_gates.copy_(torch.from_numpy(wg_np[:3, :self.d]).to(self.device))
+                else:
+                    layer.W_gates.copy_(torch.from_numpy(wg_np.T[:3, :self.d]).to(self.device))
 
         print(f"[*] Checkpoint restored cleanly from {filepath} (Restored Rules: {num_rules})")
         return step_count

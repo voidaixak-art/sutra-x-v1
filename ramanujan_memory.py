@@ -162,7 +162,15 @@ class RamanujanMemoryNumPy:
         U_t = np.einsum("bi,bj->bij", k_t, v_t)
 
         # Step 3.2: Dynamic Spectral Decay Gates alpha_{m,t} = softplus( W_gates * h_t + b_gates )
-        gate_logits = h_t @ self.W_gates.T + self.b_gates  # (B, 3)
+        if self.W_gates.shape == (self.d, self.cf_depth):
+            W_g = self.W_gates
+        elif self.W_gates.shape == (self.cf_depth, self.d):
+            W_g = self.W_gates.T
+        elif self.W_gates.shape[0] >= self.d:
+            W_g = self.W_gates[:self.d, :self.cf_depth]
+        else:
+            W_g = self.W_gates.T[:self.d, :self.cf_depth]
+        gate_logits = h_t @ W_g + self.b_gates  # (B, 3)
         alpha = softplus_np(gate_logits)                   # (B, 3)
 
         alpha1 = alpha[:, 0:1, np.newaxis]  # (B, 1, 1)

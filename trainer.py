@@ -499,7 +499,15 @@ class SutraXTrainerNumPy:
             layer.attractor.W_K = data[f"layer_{l_idx}_W_K"].astype(np.float32)
             layer.attractor.W_V = data[f"layer_{l_idx}_W_V"].astype(np.float32)
             layer.attractor.W_mu_q = data[f"layer_{l_idx}_W_mu_q"].astype(np.float32)
-            layer.mrhc.W_gates = data[f"layer_{l_idx}_W_gates"].astype(np.float32)
+            wg_np = data[f"layer_{l_idx}_W_gates"].astype(np.float32)
+            if wg_np.shape == (layer.mrhc.cf_depth, layer.mrhc.d):
+                layer.mrhc.W_gates = wg_np
+            elif wg_np.shape == (layer.mrhc.d, layer.mrhc.cf_depth):
+                layer.mrhc.W_gates = wg_np.T
+            elif wg_np.shape[0] >= layer.mrhc.cf_depth and wg_np.shape[1] >= layer.mrhc.d:
+                layer.mrhc.W_gates = wg_np[:layer.mrhc.cf_depth, :layer.mrhc.d]
+            else:
+                layer.mrhc.W_gates = wg_np.T[:layer.mrhc.cf_depth, :layer.mrhc.d]
 
         # Restore AdamW optimizer moments if available in checkpoint
         for k in data.files:
