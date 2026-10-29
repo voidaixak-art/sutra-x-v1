@@ -142,6 +142,12 @@ class SutraXCognitiveLayerCUDA:
         delta_S = torch.bmm(k_t.unsqueeze(-1), v_t.unsqueeze(1))
         S_t = 0.8 * S_prev + 0.2 * delta_S
 
+        # Frobenius Norm Clamping (Module 3 Step 3.4 Lyapunov Spectral Stability)
+        c_frob = float(self.cfg.frobenius_clamp)
+        frob = torch.linalg.norm(S_t, dim=(-2, -1), keepdim=True)
+        scale = torch.where(frob > c_frob, c_frob / (frob + 1e-8), torch.ones_like(frob))
+        S_t = S_t * scale
+
         # Holographic Readout Context: c_t = q_t @ S_t  (B, d)
         c_t = torch.bmm(q_t.unsqueeze(1), S_t).squeeze(1)
 
@@ -545,8 +551,9 @@ class SutraXTrainerCUDA:
         mu_p = torch.bmm(S_rec, q_final.unsqueeze(-1)).squeeze(-1)
         mu_q = h_rec @ self.model.layers[-1].W_mu_q.T
 
-        # Gaussian KL divergence D_KL(mu_q || mu_p)
-        d_kl = (0.5 * torch.sum((mu_q - mu_p) ** 2, dim=-1)).mean().item()
+        # Gaussian KL divergence D_KL(mu_q || mu_p) normalized per coordinate dimension
+        diff = torch.clamp(mu_q - mu_p, -100.0, 100.0)
+        d_kl = float((0.5 * torch.sum(diff ** 2, dim=-1) / float(d)).mean().item())
         self.kl_history.append(d_kl)
         if len(self.kl_history) > 200:
             self.kl_history.pop(0)
