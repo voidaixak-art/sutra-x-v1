@@ -661,7 +661,8 @@ def train_gpu(
     tokenizer_path: str = DEFAULT_TOKENIZER_PATH,
     weights_path: str = DEFAULT_WEIGHTS_PATH,
     resume: bool = False,
-    epochs: int = 50,
+    retrain_tokenizer: bool = False,
+    epochs: int = 6,
     batch_size: int = 16,
     lr: float = 0.001,
     seq_len: int = 48,
@@ -698,7 +699,7 @@ def train_gpu(
 
     # 3. Load or Train Tokenizer
     tokenizer = SutraXTokenizer()
-    if os.path.exists(tokenizer_path):
+    if os.path.exists(tokenizer_path) and not retrain_tokenizer:
         tokenizer.load(tokenizer_path)
         print(f"[*] Loaded Tokenizer:      {tokenizer_path} (Vocab: {tokenizer.vocab_size})")
     else:
@@ -839,6 +840,7 @@ def main():
     parser.add_argument("--tokenizer", type=str, default=DEFAULT_TOKENIZER_PATH, help="Path to tokenizer json")
     parser.add_argument("--weights", type=str, default=DEFAULT_WEIGHTS_PATH, help="Path to output .npz checkpoint")
     parser.add_argument("--resume", action="store_true", help="Resume from existing .npz checkpoint")
+    parser.add_argument("--retrain-tokenizer", action="store_true", help="Retrain BPE tokenizer on current corpus")
     parser.add_argument("--epochs", type=int, default=6, help="Number of training epochs (default: 6)")
     parser.add_argument("--batch-size", type=int, default=16, help="Batch size (default: 16)")
     parser.add_argument("--lr", type=float, default=0.001, help="Peak learning rate (default: 0.001)")
@@ -854,6 +856,7 @@ def main():
         tokenizer_path=args.tokenizer,
         weights_path=args.weights,
         resume=args.resume,
+        retrain_tokenizer=args.retrain_tokenizer,
         epochs=args.epochs,
         batch_size=args.batch_size,
         lr=args.lr,
