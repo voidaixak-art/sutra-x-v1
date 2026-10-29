@@ -64,7 +64,7 @@ class SutraXDataset:
         self,
         text_corpus: str,
         tokenizer: SutraXTokenizer,
-        seq_len: int = 32,
+        seq_len: int = 64,
         batch_size: int = 4,
         stride: Optional[int] = None
     ):

@@ -128,7 +128,7 @@ def train_pipeline(
     vocab_size: int = 1024,
     epochs: int = 5,
     learning_rate: float = 1e-3,
-    seq_len: int = 32,
+    seq_len: int = 64,
     batch_size: int = 4,
     max_steps_per_epoch: Optional[int] = None,
     resume: bool = False,
@@ -166,10 +166,11 @@ def train_pipeline(
         tokenizer.save(tokenizer_path)
 
     # Step 2: Initialize Sovereign SUTRA-X Model
+    resolved_vocab_size = tokenizer.vocab_size
     cfg = SutraXConfig(
         dim=128,
         n_layers=4,
-        vocab_size=vocab_size,
+        vocab_size=resolved_vocab_size,
         learning_rate=learning_rate
     )
 
@@ -222,7 +223,7 @@ def eval_pipeline(
     data_path: str = DEFAULT_DATA_PATH,
     weights_path: str = DEFAULT_WEIGHTS_PATH,
     tokenizer_path: str = DEFAULT_TOKENIZER_PATH,
-    seq_len: int = 32,
+    seq_len: int = 64,
     batch_size: int = 4
 ):
     """
@@ -316,7 +317,7 @@ def main():
     parser.add_argument("--epochs", type=int, default=5, help="Number of training epochs")
     parser.add_argument("--lr", type=float, default=1e-3, help="Optimization learning rate")
     parser.add_argument("--vocab-size", type=int, default=1024, help="Target vocabulary capacity")
-    parser.add_argument("--seq-len", type=int, default=32, help="Sequence context length")
+    parser.add_argument("--seq-len", type=int, default=64, help="Sequence context length")
     parser.add_argument("--batch-size", type=int, default=4, help="Batch size")
     parser.add_argument("--max-steps", type=int, default=None, help="Maximum training steps per epoch")
     parser.add_argument("--resume", action="store_true", help="Resume optimization from existing checkpoint")

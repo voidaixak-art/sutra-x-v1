@@ -48,7 +48,8 @@ from tokenizer import SutraXTokenizer
 from model import SutraXModelNumPy
 from trainer import SutraXTrainerNumPy
 
-DEFAULT_WEIGHTS_PATH = os.path.join(PROJECT_ROOT, "sutra_weights.npz")
+BEST_WEIGHTS_PATH = os.path.join(PROJECT_ROOT, "sutra_weights_best.npz")
+DEFAULT_WEIGHTS_PATH = BEST_WEIGHTS_PATH if os.path.exists(BEST_WEIGHTS_PATH) else os.path.join(PROJECT_ROOT, "sutra_weights.npz")
 DEFAULT_TOKENIZER_PATH = os.path.join(PROJECT_ROOT, "data", "sutra_tokenizer.json")
 
 
