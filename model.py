@@ -447,8 +447,8 @@ if HAS_TORCH:
             x_t: torch.Tensor,
             layer_state: Dict[str, Any]
         ) -> Tuple[torch.Tensor, Dict[str, Any], Dict[str, Any]]:
-            h_prev = layer_state["h_prev"]
-            mrhc_hist = layer_state["mrhc_history"]
+            h_prev = layer_state["h_prev"].detach()
+            mrhc_hist = [s.detach() for s in layer_state["mrhc_history"]]
             S_prev = mrhc_hist[0]  # S_{t-1}
 
             # Step 2a: Continuous Liquid ODE transition (Module 1)
