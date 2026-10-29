@@ -71,11 +71,12 @@ def test_gpu_pipeline():
     dummy_target = torch.randint(0, cfg.vocab_size, (batch_size, seq_len), device=device)
     loss_pred = F.cross_entropy(logits.reshape(-1, cfg.vocab_size), dummy_target.reshape(-1))
 
-    log_sig = torch.zeros_like(diag["mu_q"])
-    d_kl = py_model.active_inf.gaussian_kl_divergence(diag["mu_q"], log_sig, diag["mu_p"], log_sig)
-    loss_total = loss_pred + cfg.beta_kl * d_kl
+    with torch.no_grad():
+        log_sig = torch.zeros_like(diag["mu_q"])
+        d_kl = py_model.active_inf.gaussian_kl_divergence(diag["mu_q"], log_sig, diag["mu_p"], log_sig)
+    loss_total = loss_pred.item() + cfg.beta_kl * d_kl.item()
 
-    loss_total.backward()
+    loss_pred.backward()
 
     # Verify gradients exist and are non-zero across critical parameters
     assert py_model.embedding.weight.grad is not None, "Embedding grad is None!"

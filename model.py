@@ -570,18 +570,19 @@ if HAS_TORCH:
                 logits_raw = logits_raw.clone()
                 logits_raw[:, -1, :] = logits_final
 
-            final_l_state = states[-1]
-            h_final = final_l_state["h_prev"]
-            S_final = final_l_state["mrhc_history"][0]
+            with torch.no_grad():
+                final_l_state = states[-1]
+                h_final = final_l_state["h_prev"].detach()
+                S_final = final_l_state["mrhc_history"][0].detach()
 
-            q_final = self.layers[-1].attractor.W_Q(h_final)
-            mu_p = torch.bmm(S_final, q_final.unsqueeze(-1)).squeeze(-1)
-            mu_q = self.layers[-1].attractor.W_mu_q(h_final)
+                q_final = self.layers[-1].attractor.W_Q(h_final)
+                mu_p = torch.bmm(S_final, q_final.unsqueeze(-1)).squeeze(-1)
+                mu_q = self.layers[-1].attractor.W_mu_q(h_final)
 
             diagnostics = {
                 "mu_q": mu_q,
                 "mu_p": mu_p,
-                "final_representation": curr_rep[:, -1, :]
+                "final_representation": curr_rep[:, -1, :].detach()
             }
 
             return logits_raw, states, diagnostics

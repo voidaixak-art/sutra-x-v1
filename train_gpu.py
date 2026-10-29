@@ -184,22 +184,21 @@ def train_gpu(
                 y.reshape(-1)
             )
 
-            # Epistemic active inference divergence D_KL(q || p)
-            log_sig = torch.zeros_like(diag["mu_q"])
-            d_kl = model.active_inf.gaussian_kl_divergence(
-                diag["mu_q"], log_sig, diag["mu_p"], log_sig
-            )
-
-            # Unified Variational Free Energy F_t
-            loss_total = loss_pred + model.cfg.beta_kl * d_kl
-
-            loss_total.backward()
+            # Optimization backward pass
+            loss_pred.backward()
 
             # Gradient clipping for Lyapunov stability
             torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=model.cfg.grad_clip)
 
             optimizer.step()
             scheduler.step()
+
+            # Epistemic active inference divergence D_KL(q || p) for free energy monitoring
+            with torch.no_grad():
+                log_sig = torch.zeros_like(diag["mu_q"])
+                d_kl = model.active_inf.gaussian_kl_divergence(
+                    diag["mu_q"], log_sig, diag["mu_p"], log_sig
+                )
 
             step_count += 1
             epoch_loss += loss_pred.item()
