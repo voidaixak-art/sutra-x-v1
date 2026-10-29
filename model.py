@@ -331,12 +331,12 @@ class SutraXModelNumPy:
         S_final = final_l_state["mrhc_history"][0]
 
         # Prior mu_p = S * q, Recognition mu_q = W_mu * h
-        q_final = h_final @ self.layers[-1].attractor.W_Q.T
+        q_final = h_final @ self.layers[-1].attractor.W_Q
         if h_final.ndim == 1:
             mu_p = S_final @ q_final
         else:
             mu_p = np.einsum("bij,bj->bi", S_final, q_final)
-        mu_q = h_final @ self.layers[-1].attractor.W_mu_q.T
+        mu_q = h_final @ self.layers[-1].attractor.W_mu_q + self.layers[-1].attractor.b_mu_q
 
         log_sig = np.zeros_like(mu_q)
 

@@ -254,7 +254,7 @@ class SutraXTrainerNumPy:
             dW_in = layer_in.T @ dh
             dh_proj = dh @ layer.attractor.W_V.T
             dW_Q = layer_in.T @ dh_proj
-            dW_V = dh_proj.T @ layer_in
+            dW_V = layer_in.T @ dh_proj
             dW_K = (layer_in @ layer.attractor.W_Q).T @ dh
 
             # Liquid ODE recurrent transition gradient
@@ -302,9 +302,9 @@ class SutraXTrainerNumPy:
         h_rec = final_l_state["h_prev"]
         S_rec = final_l_state["mrhc_history"][0]
 
-        q_final = h_rec @ self.model.layers[-1].attractor.W_Q.T
+        q_final = h_rec @ self.model.layers[-1].attractor.W_Q
         mu_p = np.einsum("bij,bj->bi", S_rec, q_final)
-        mu_q = h_rec @ self.model.layers[-1].attractor.W_mu_q.T
+        mu_q = h_rec @ self.model.layers[-1].attractor.W_mu_q + self.model.layers[-1].attractor.b_mu_q
         log_sig = np.zeros_like(mu_q)
 
         d_kl = self.model.active_inf.gaussian_kl_divergence(mu_q, log_sig, mu_p, log_sig)

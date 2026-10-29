@@ -121,16 +121,20 @@ class SutraXCognitiveLayerCUDA:
         denominator = 1.0 + dt * ((1.0 / tau_t) + torch.abs(g_t))
         h_t = numerator / denominator
 
-        # 2. System-2 Latent Thinking Attractor (Module 2)
-        q_t = h_t @ self.W_Q
-        k_t = h_t @ self.W_K
-        v_t = h_t @ self.W_V
-
-        h_star = h_t
+        # 2. System-2 Contracting Predictive-Coding Attractor (Module 2 of SUTRA-X v2)
+        h_curr = h_t
+        eta_rec = float(self.cfg.gamma_rec)
         for _ in range(self.k_rec):
-            # s_c = S_prev @ q_t  (B, d)
-            s_c = torch.bmm(S_prev, q_t.unsqueeze(-1)).squeeze(-1)
-            h_star = torch.tanh(h_t + s_c @ self.W_V)
+            q_k = h_curr @ self.W_Q
+            mu_p_k = torch.bmm(S_prev, q_k.unsqueeze(-1)).squeeze(-1)
+            mu_q_k = h_curr @ self.W_mu_q
+            gap = mu_q_k - mu_p_k
+            h_curr = h_curr - eta_rec * gap
+
+        h_star = h_curr
+        q_t = h_star @ self.W_Q
+        k_t = h_star @ self.W_K
+        v_t = h_star @ self.W_V
 
         # 3. Navya-Nyaya Manifold Projection (Module 4, Step 4.4 Riemannian Projection)
         h_proj = h_star
@@ -622,11 +626,19 @@ class SutraXTrainerCUDA:
         mu_q = h_rec @ self.model.layers[-1].W_mu_q
 
         # Gaussian KL divergence D_KL(mu_q || mu_p) normalized per coordinate dimension
-        diff = torch.clamp(mu_q - mu_p, -100.0, 100.0)
+        diff = torch.clamp(mu_q - mu_p, -50.0, 50.0)
         d_kl = float((0.5 * torch.sum(diff ** 2, dim=-1) / float(d)).mean().item())
         self.kl_history.append(d_kl)
         if len(self.kl_history) > 200:
             self.kl_history.pop(0)
+
+        # Active Inference Learning: Optimize W_mu_q so recognition state tracks memory prior (prevents Step 800 divergence)
+        grad_W_mu_q = (h_rec.T @ diff) / float(B * d)
+        norm_mu = torch.linalg.norm(grad_W_mu_q).item()
+        if norm_mu > self.cfg.grad_clip:
+            grad_W_mu_q = grad_W_mu_q * (self.cfg.grad_clip / (norm_mu + 1e-8))
+        for l_idx in range(self.cfg.n_layers):
+            self._adamw_step(self.model.layers[l_idx].W_mu_q, grad_W_mu_q, f"l_{l_idx}_W_mu_q", self.current_lr * 0.5, self.weight_decay)
 
         # 7. Autonomous Paninian SVD Synaptogenesis Hook (Module 6)
         panini_triggered = False
