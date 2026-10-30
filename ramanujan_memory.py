@@ -187,11 +187,12 @@ class RamanujanMemoryNumPy:
         # G_1 = Psi_inv( alpha_{1,t} * S_{t-1} * G_2 )
         G_1 = self.pade_neumann_resolvent(alpha1 * (S_prev1 @ G_2))
 
-        # Step 3.4: Holographic State Update & Frobenius Clamping
-        # S_t^(raw) = gamma_mem * ( G_1 * S_{t-1} ) + U_t
-        S_raw = self.gamma_mem * (G_1 @ S_prev1) + U_t
+        # Step 3.4: Holographic State Update & Frobenius Clamping (sutra_x_v2_clean.txt Module 3)
+        # S_raw = gamma_mem * S_{t-1} + U_t * G_1
+        U_filtered = U_t @ G_1
+        S_raw = self.gamma_mem * S_prev1 + U_filtered
 
-        # Frobenius norm clamping: ||S_t||_F <= c_frob
+        # Frobenius norm clamping: ||S_t||_F <= c_frob (Lyapunov spectral stability)
         frob = np.linalg.norm(S_raw, axis=(-2, -1), keepdims=True)
         scale_factor = np.where(frob > self.c_frob, self.c_frob / (frob + 1e-8), 1.0)
         S_t = S_raw * scale_factor
@@ -264,8 +265,10 @@ if HAS_TORCH:
             G_2 = self.pade_neumann_resolvent(alpha2 * torch.bmm(S_prev2, G_3))
             G_1 = self.pade_neumann_resolvent(alpha1 * torch.bmm(S_prev1, G_2))
 
-            # Step 3.4: Holographic State Update
-            S_raw = self.gamma_mem * torch.bmm(G_1, S_prev1) + U_t
+            # Step 3.4: Holographic State Update & Frobenius Clamping (sutra_x_v2_clean.txt Module 3)
+            # S_raw = gamma_mem * S_{t-1} + U_t * G_1
+            U_filtered = torch.bmm(U_t, G_1)
+            S_raw = self.gamma_mem * S_prev1 + U_filtered
             frob = torch.linalg.norm(S_raw, dim=(-2, -1), keepdim=True)
             scale_factor = torch.where(frob > self.c_frob, self.c_frob / (frob + 1e-8), torch.ones_like(frob))
             S_t = S_raw * scale_factor

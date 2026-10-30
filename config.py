@@ -37,7 +37,7 @@ class SutraXConfig:
     # 2. Module 1: Liquid Time-Constant Neural Core (Pratibha ODE)
     # --------------------------------------------------------------------------
     dt: float = 0.05                # Delta t: Semi-implicit Euler integration step size
-    tau_base: float = 0.1           # tau_0: Minimum input-dependent time constant offset
+    tau_base: float = 2.5           # tau_0: Minimum input-dependent time constant offset (calibrated for high retention)
 
     # --------------------------------------------------------------------------
     # 3. Module 2: System-2 Latent Thinking Attractor Loop

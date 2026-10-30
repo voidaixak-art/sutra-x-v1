@@ -142,8 +142,11 @@ class SutraXCognitiveLayerNumPy:
         else:
             c_t = np.einsum("bi,bij->bj", q_t, Phi_S_t)
 
-        # Step 2f: Residual LayerNorm (Karpathy Identity Gradient Highway)
-        layer_out = layer_norm_np(x_t + h_proj + c_t)
+        # Step 2f: Balanced Cognitive Residual Fusion (sutra_x_v2_clean.txt Stage IV)
+        # Harmonizes instantaneous token (x_t), Liquid ODE reasoning (h_proj), and holographic context (c_t)
+        h_norm = layer_norm_np(h_proj)
+        c_norm = layer_norm_np(c_t)
+        layer_out = layer_norm_np(x_t + h_norm + c_norm)
 
         new_state = {
             "h_prev": h_star,
@@ -557,8 +560,10 @@ if HAS_TORCH:
             # Step 2e: Holographic Memory Readout Context: c_t = q_t @ Phi_S_t
             c_t = torch.bmm(q_t.unsqueeze(1), Phi_S_t).squeeze(1)
 
-            # Step 2f: Residual LayerNorm
-            layer_out = layer_norm_torch(x_t + h_proj + c_t)
+            # Step 2f: Balanced Cognitive Residual Fusion (sutra_x_v2_clean.txt Stage IV)
+            h_norm = layer_norm_torch(h_proj)
+            c_norm = layer_norm_torch(c_t)
+            layer_out = layer_norm_torch(x_t + h_norm + c_norm)
 
             new_state = {
                 "h_prev": h_star,
