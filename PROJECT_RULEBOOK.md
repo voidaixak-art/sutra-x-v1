@@ -41,18 +41,27 @@
 
 ---
 
-## 4. The 12-File Architecture Sequence
+## 4. Architectural Organization & Workspace Layout
 ```text
-1. config.py            -> Dimensions, Hyperparameters, Constants
-2. tokenizer.py         -> Scratch BPE Tokenizer Trainer (encode/decode)
-3. liquid_ode.py        -> Module 1: Pratibha Liquid Neural ODE (Semi-Implicit Euler)
-4. system2_attractor.py -> Module 2: System-2 Latent Thinking Attractor
-5. ramanujan_memory.py  -> Module 3: Madhava-Ramanujan O(1) Continued Fractions
-6. nyaya_logic.py       -> Module 4: Navya-Nyaya Delimiters, C_Sigma & Badha Mask
-7. active_inference.py  -> Module 5: Variational Free Energy F_t & Closed-form D_KL
-8. paninian_svd.py      -> Module 6: Abductive Sutra SVD & Synaptogenesis
-9. model.py             -> Unified SUTRA-X v2.0 Neural Engine
-10. trainer.py          -> Backpropagation & Active Inference Training Engine
-11. main.py             -> Master Pipeline Orchestrator (--train, --eval, --test)
-12. generate.py         -> Dedicated Standalone Inference & Interactive Generator
+/ (Project Root)
+├── model/                         -> Pure Model Architecture Package (Code Only)
+│   ├── __init__.py                -> Package initializer
+│   ├── tokenizer.py               -> Sovereign Byte-Level Regex BPE Tokenizer (100% Scratch Lossless)
+│   └── (Neural architecture files to be placed here as instructed by Akash Ji)
+├── knowledge/                     # Trained Artifacts, Vocab JSONs & Model Weights
+│   ├── sutra_tokenizer.json       -> Trained vocabulary dictionary
+│   └── (Checkpoints and weights .npz stored here)
+├── data/                          -> Pure Text Corpus & Benchmark Datasets ONLY
+│   ├── sutra_master_corpus.txt    -> SUTRA-X Knowledge Corpus
+│   ├── sutra_benchmark.txt        -> Evaluation benchmark text
+│   └── ...                        -> Other raw corpora
+├── tests/                         -> Dedicated verification suites (test_*.py)
+├── sutra_x_master_equations.md   -> Canonical Master Equations Reference Manual
+├── sutra_x_master_equation_proof.md -> Formal Mathematical Proof of Stability & Non-Divergence
+├── sutra_x.md                     -> Foundational Mathematical Specification
+├── sutra_x_v2.md                  -> SUTRA-X v2.0 Architecture Specification
+├── sutra_x_v2_clean.txt           -> Master Clean Mathematical Reference
+├── SUTRA_X_OPERATOR_GUIDE.md      -> Operational Manual & Command Guide
+├── sutra_x_colab.ipynb            -> Google Colab Accelerator Notebook
+└── PROJECT_RULEBOOK.md            -> Engineering Constitution & Rules
 ```

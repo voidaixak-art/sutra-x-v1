@@ -56,22 +56,30 @@
 
 ---
 
-## 2. THE 11-FILE PYTHON ARCHITECTURAL SKELETON
+## 2. THE CLEAN PACKAGE ARCHITECTURE SKELETON
 
 ```text
 new/
 ├── sutra_x_v2.md             # Theoretical Foundation (v2.0)
-├── .agents/rules/cto_charter.md # This permanent CTO Governance Charter
+├── sutra_x_v2_clean.txt      # Clean Mathematical Invariants & State Equations
+├── sutra_x.md                # Foundational Mathematical Specification
+├── SUTRA_X_OPERATOR_GUIDE.md # Operational Manual
+├── PROJECT_RULEBOOK.md       # Master Engineering Constitution
+├── .agents/rules/cto_charter.md # Permanent CTO Governance Charter
 │
-├── config.py                 # File 1: Hyperparameters & Dimensions (d, layers, dt)
-├── tokenizer.py              # File 2: Autonomous Scratch BPE Tokenizer Trainer
-├── liquid_ode.py             # File 3: Module 1 - Pratibha Liquid Neural ODE
-├── system2_attractor.py      # File 4: Module 2 - System-2 Latent Thinking Attractor
-├── ramanujan_memory.py       # File 5: Module 3 - Madhava-Ramanujan O(1) Continued Fractions
-├── nyaya_logic.py            # File 6: Module 4 - Navya-Nyaya Delimiters & Badha Mask
-├── active_inference.py       # File 7: Module 5 - Variational Free Energy F_t & D_KL
-├── paninian_svd.py           # File 8: Module 6 - Abductive Sutra SVD & Synaptogenesis
-├── model.py                  # File 9: Unified SUTRA-X v2.0 Architecture
-├── trainer.py                # File 10: Scratch Learning & Backpropagation Engine
-└── main.py                   # File 11: Master CLI Interface (--train & --chat)
+├── model/                    # Pure Model Architecture Package (Code Only)
+│   ├── __init__.py           # Package init
+│   ├── tokenizer.py          # Autonomous Scratch Byte-Level Regex BPE Tokenizer
+│   └── (Clean model files to be populated here under Akash Ji's direction)
+│
+├── knowledge/                # Learned Artifacts, Tokenizer JSON & Weights
+│   ├── sutra_tokenizer.json  # Trained BPE vocabulary dictionary
+│   └── (Saved checkpoints and weights stored here)
+│
+├── data/                     # Strictly raw text corpora and benchmark datasets only
+│   ├── sutra_master_corpus.txt
+│   ├── sutra_benchmark.txt
+│   └── ...
+│
+└── tests/                    # Clean verification test suites
 ```

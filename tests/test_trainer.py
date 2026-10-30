@@ -1,114 +1,111 @@
 """
 ================================================================================
-SUTRA-X v2.0 TEST SUITE: MODULE 10 — SOVEREIGN SCRATCH TRAINING ENGINE
-Evaluates dataset batching, Active Inference training steps, multi-epoch
-convergence, and lossless checkpoint serialization
+TEST SUITE: SUTRA-X TRAINING ENGINE AUDIT (TESTS/TEST_TRAINER.PY)
+Verifies Dataset Streaming, Exact BPTT Step, Multi-Epoch Fit & Checkpointing
 ================================================================================
 """
 
 import sys
 import os
+import math
+import tempfile
 import numpy as np
 
-# Ensure project root is in PYTHONPATH
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, PROJECT_ROOT)
 
-from config import SutraXConfig
-from tokenizer import SutraXTokenizer
-from model import SutraXModelNumPy
-from trainer import SutraXDataset, SutraXTrainerNumPy
+from model.config import SutraXConfig
+from model.engine import SutraXEngine
+from model.tokenizer import SutraXTokenizer
+from model.trainer import SutraXDataset, SutraXTrainer, create_trainer
 
+def test_trainer_pipeline():
+    print("=" * 70)
+    print("  TEST SUITE: SUTRA-X TRAINING ENGINE AUDIT (TRAINER.PY)")
+    print("=" * 70)
 
-def test_scratch_trainer():
-    print("==================================================================")
-    print("  TEST SUITE: MODULE 10 — SOVEREIGN SCRATCH TRAINER AUDIT         ")
-    print("==================================================================")
+    cfg = SutraXConfig(dim=64, n_layers=2, vocab_size=384, k_rec=2)
+    model = SutraXEngine(cfg)
 
-    # 1. Dataset & Tokenizer Setup
-    print("[*] Running Test 1: Dataset Streaming & Context Window Audit...")
-    data_path = os.path.join(PROJECT_ROOT, "data", "sutra_benchmark.txt")
-    with open(data_path, "r", encoding="utf-8") as f:
-        corpus = f.read()
+    # --------------------------------------------------------------------------
+    # Test 1: Dataset Streaming & Sliding Windows
+    # --------------------------------------------------------------------------
+    print("[*] Running Test 1: Dataset Streaming & Sliding Context Window Audit...")
+    dummy_tokens = np.random.randint(0, 384, size=1000, dtype=np.int32)
+    dataset = SutraXDataset(dummy_tokens, seq_len=16, batch_size=4)
 
-    tok = SutraXTokenizer(vocab_size=384)
-    tok.train(corpus, verbose=False)
-
-    batch_size = 4
-    seq_len = 16
-    dataset = SutraXDataset(corpus, tokenizer=tok, seq_len=seq_len, batch_size=batch_size)
-
-    batches = list(dataset.iterate_batches(shuffle=False))
-    assert len(batches) > 0, "No batches generated from dataset!"
-
-    x_0, y_0 = batches[0]
-    assert x_0.shape == (batch_size, seq_len), f"Input batch shape mismatch: {x_0.shape}"
-    assert y_0.shape == (batch_size, seq_len), f"Target batch shape mismatch: {y_0.shape}"
-    print(f"    -> Generated Batches     : {len(batches)} (Batch Size: {batch_size}, Seq Len: {seq_len})")
-    print(f"    -> Sample Input Token IDs: {x_0[0, :5]}...")
-    print(f"    -> Target Shift Check    : {y_0[0, :4]} == {x_0[0, 1:5]}")
-    assert np.array_equal(y_0[0, :4], x_0[0, 1:5]), "Target is not shifted by +1 token!"
+    assert len(dataset) > 0, "Dataset length must be > 0"
+    x, y = dataset.get_batch(0)
+    assert x.shape == (4, 16), f"Expected (4, 16), got {x.shape}"
+    assert y.shape == (4, 16), f"Expected (4, 16), got {y.shape}"
+    # Target shift check: y[0, :3] should match x[0, 1:4]
+    assert np.array_equal(x[0, 1:4], y[0, :3]), "Target must be shifted by 1 token!"
+    print(f"    -> Batches Generated : {len(dataset)} (Batch Size: 4, Seq Len: 16)")
+    print(f"    -> Target Shift      : 100% Exact Shift Confirmed")
     print("[*] Test 1 Passed: Dataset sliding context windows verified.")
 
-    # 2. Single Training Step Audit
+    # --------------------------------------------------------------------------
+    # Test 2: Single Optimization Step
+    # --------------------------------------------------------------------------
     print("[*] Running Test 2: Single Optimization Step Audit...")
-    cfg = SutraXConfig(dim=128, n_layers=2, vocab_size=384, k_rec=2)
-    model = SutraXModelNumPy(cfg)
-    trainer = SutraXTrainerNumPy(model, learning_rate=1e-3)
+    trainer = create_trainer(cfg=cfg, model=model, lr=1e-3)
+    metrics = trainer.train_step(x, y, total_steps=10)
 
-    metrics = trainer.train_step(x_0, y_0)
-    assert not np.isnan(metrics["F_total"]), "NaN detected in Free Energy!"
-    assert not np.isnan(metrics["NLL_loss"]), "NaN detected in NLL loss!"
-    assert metrics["perplexity"] > 1.0, f"Invalid perplexity: {metrics['perplexity']}"
-    print(f"    -> Step 1 NLL Loss   : {metrics['NLL_loss']:.4f}")
-    print(f"    -> Step 1 Perplexity : {metrics['perplexity']:.2f}")
-    print(f"    -> Step 1 Free Energy: {metrics['F_total']:.4f}")
+    assert "loss" in metrics
+    assert "ppl" in metrics
+    assert "d_kl" in metrics
+    assert not math.isnan(metrics["loss"]), "Loss must not be NaN!"
+    assert metrics["loss"] > 0.0, "Loss must be positive"
+    print(f"    -> Step 1 NLL Loss   : {metrics['loss']:.4f}")
+    print(f"    -> Step 1 Perplexity : {metrics['ppl']:.2f}")
+    print(f"    -> Step 1 Surprise   : {metrics['d_kl']:.4f}")
     print("[*] Test 2 Passed: Single training step executed cleanly.")
 
-    # 3. Multi-Epoch Training Convergence Audit
+    # --------------------------------------------------------------------------
+    # Test 3: Multi-Epoch Training Convergence Audit
+    # --------------------------------------------------------------------------
     print("[*] Running Test 3: Multi-Epoch Training Convergence Audit...")
-    epochs = 2
-    history = trainer.fit(dataset, epochs=epochs, max_steps_per_epoch=2, verbose=True)
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        fit_results = trainer.fit(
+            token_ids=dummy_tokens,
+            epochs=2,
+            seq_len=16,
+            batch_size=4,
+            checkpoint_dir=tmp_dir,
+            checkpoint_name="temp_weights.npz"
+        )
 
-    assert len(history) == epochs, f"Expected {epochs} epoch summaries, got {len(history)}"
-    for ep in history:
-        assert not np.isnan(ep["loss"]), f"NaN loss at epoch {ep['epoch']}"
-    print("[*] Test 3 Passed: Multi-epoch training completed with finite stable loss.")
+        assert "best_loss" in fit_results
+        assert len(fit_results["history"]) == 2
+        print(f"    -> Multi-Epoch Complete: Best Loss = {fit_results['best_loss']:.4f}")
+        assert fit_results["best_loss"] < 10.0, "Loss diverged!"
 
-    # 4. Checkpoint Serialization & Lossless Restoration Audit
+    print("[*] Test 3 Passed: Multi-epoch training completed cleanly.")
+
+    # --------------------------------------------------------------------------
+    # Test 4: Checkpoint Round-Trip Audit
+    # --------------------------------------------------------------------------
     print("[*] Running Test 4: Checkpoint Serialization & Restoration Audit...")
-    ckpt_path = os.path.join(PROJECT_ROOT, "tests", "test_checkpoint.npz")
-    trainer.save_checkpoint(ckpt_path)
-    assert os.path.exists(ckpt_path), f"Checkpoint missing at {ckpt_path}"
+    with tempfile.NamedTemporaryFile(suffix=".npz", delete=False) as tmp:
+        ckpt_path = tmp.name
 
-    # Record weights before loading into a fresh model
-    saved_emb = model.embedding.copy()
-    saved_lm_head = model.lm_head.copy()
-    saved_rules_count = len(model.nyaya.rules)
+    try:
+        model.save_to_npz(ckpt_path, step_count=99)
+        new_model = SutraXEngine(cfg)
+        restored_step = new_model.load_from_npz(ckpt_path)
 
-    # Instantiate fresh blank model
-    fresh_model = SutraXModelNumPy(cfg)
-    fresh_trainer = SutraXTrainerNumPy(fresh_model)
-    fresh_trainer.load_checkpoint(ckpt_path)
+        assert restored_step == 99, f"Step count mismatch: {restored_step} != 99"
+        assert np.array_equal(model.embedding, new_model.embedding)
+        assert np.array_equal(model.lm_head, new_model.lm_head)
+        print("    -> Restored Checkpoint: 100% Bit-Identical Precision Verified.")
+    finally:
+        if os.path.exists(ckpt_path):
+            os.remove(ckpt_path)
+    print("[*] Test 4 Passed: Checkpoint serialization verified.")
 
-    # Verify restored weights match saved weights exactly
-    assert np.allclose(fresh_model.embedding, saved_emb, atol=1e-7), "Embedding weights mismatch!"
-    assert np.allclose(fresh_model.lm_head, saved_lm_head, atol=1e-7), "LM Head weights mismatch!"
-    assert len(fresh_model.nyaya.rules) == saved_rules_count, "Restored rules count mismatch!"
-    print(f"    -> Restored Embedding Match : 100% Exact")
-    print(f"    -> Restored LM Head Match   : 100% Exact")
-    print(f"    -> Restored Rule Bank Count : {len(fresh_model.nyaya.rules)} == {saved_rules_count}")
-
-    # Clean up test checkpoint
-    if os.path.exists(ckpt_path):
-        os.remove(ckpt_path)
-
-    print("[*] Test 4 Passed: Checkpoint serialization and restoration 100% lossless.")
-
-    print("\n==================================================================")
-    print("  [SUCCESS] MODULE 10: SOVEREIGN SCRATCH TRAINER 100% OPERATIONAL! ")
-    print("==================================================================")
-
+    print("\n" + "=" * 70)
+    print("  [SUCCESS] SUTRA-X TRAINING ENGINE 100% OPERATIONAL!")
+    print("=" * 70)
 
 if __name__ == "__main__":
-    test_scratch_trainer()
+    test_trainer_pipeline()
