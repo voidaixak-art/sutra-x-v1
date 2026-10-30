@@ -125,7 +125,8 @@ def train_pipeline(
     epochs: int = 5,
     learning_rate: float = 3e-4,
     seq_len: int = 64,
-    batch_size: int = 4
+    batch_size: int = 4,
+    n_layers: int = 6
 ) -> None:
     """
     Executes the end-to-end sovereign training pipeline:
@@ -172,10 +173,11 @@ def train_pipeline(
     # 2. Configure and Instantiate SUTRA-X Engine
     cfg = SutraXConfig(
         dim=128,
-        n_layers=4,
+        n_layers=n_layers,
         vocab_size=tokenizer.vocab_size,
         lr=learning_rate
     )
+    print(f"[*] Initializing SUTRA-X Engine with {n_layers} Deep Master Cognitive Layers...")
     model = SutraXEngine(cfg)
 
     # Check if existing weights should be resumed
@@ -225,7 +227,12 @@ def eval_pipeline(
     tokenizer = SutraXTokenizer()
     tokenizer.load(tokenizer_path)
 
-    cfg = SutraXConfig(dim=128, n_layers=4, vocab_size=tokenizer.vocab_size)
+    data_dict = np.load(weights_path, allow_pickle=True)
+    layer_indices = [int(k.split("_")[1]) for k in data_dict.keys() if k.startswith("l_") and k.endswith("_W_in")]
+    detected_layers = max(layer_indices) + 1 if layer_indices else 4
+    print(f"[*] Detected {detected_layers} Cognitive Layers from checkpoint.")
+
+    cfg = SutraXConfig(dim=128, n_layers=detected_layers, vocab_size=tokenizer.vocab_size)
     model = SutraXEngine(cfg)
     step = model.load_from_npz(weights_path)
     print(f"[*] Restored model checkpoint from {weights_path} (Trained Steps: {step})")
@@ -272,6 +279,7 @@ def main():
     parser.add_argument("--tokenizer", type=str, default=DEFAULT_TOKENIZER_PATH, help="Path to tokenizer json")
 
     parser.add_argument("--epochs", type=int, default=5, help="Number of training epochs")
+    parser.add_argument("--layers", "--n-layers", dest="n_layers", type=int, default=6, help="Number of cognitive layers (default: 6)")
     parser.add_argument("--lr", type=float, default=3e-4, help="Peak learning rate")
     parser.add_argument("--vocab-size", type=int, default=512, help="BPE vocabulary size")
     parser.add_argument("--batch-size", type=int, default=4, help="Batch size")
@@ -294,7 +302,8 @@ def main():
             epochs=args.epochs,
             learning_rate=args.lr,
             seq_len=args.seq_len,
-            batch_size=args.batch_size
+            batch_size=args.batch_size,
+            n_layers=args.n_layers
         )
 
     elif args.eval:
@@ -331,3 +340,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

@@ -67,10 +67,15 @@ class SutraXGenerator:
         self.tokenizer = SutraXTokenizer()
         self.tokenizer.load(self.tokenizer_path)
 
-        # Configure model matching tokenizer vocabulary
+        # Detect layer count from checkpoint
+        data_dict = np.load(self.weights_path, allow_pickle=True)
+        layer_indices = [int(k.split("_")[1]) for k in data_dict.keys() if k.startswith("l_") and k.endswith("_W_in")]
+        detected_layers = max(layer_indices) + 1 if layer_indices else 4
+
+        # Configure model matching tokenizer vocabulary and checkpoint layers
         self.cfg = SutraXConfig(
             dim=128,
-            n_layers=4,
+            n_layers=detected_layers,
             vocab_size=self.tokenizer.vocab_size,
             k_rec=self.k_rec
         )

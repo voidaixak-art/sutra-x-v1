@@ -80,12 +80,16 @@ class SutraXCell:
     @staticmethod
     def _safe_frobenius_norm(M: np.ndarray) -> np.ndarray:
         """
-        Computes safe Frobenius norm: sqrt(sum(M^2) + 1e-6)
-        Guaranteed zero-NaN when M = 0.
+        Computes numerically scaled safe Frobenius norm:
+        Prevents float32 square overflow on high-dimensional deep stacks.
         """
+        # Safe scale-normalized norm: ||M|| = scale * sqrt(sum((M/scale)^2))
+        max_val = np.max(np.abs(M))
+        scale = max(float(max_val), 1.0)
+        M_scaled = M / scale
         if M.ndim == 2:
-            return np.sqrt(np.sum(M ** 2) + 1e-6)
-        return np.sqrt(np.sum(M ** 2, axis=(-2, -1), keepdims=True) + 1e-6)
+            return scale * np.sqrt(np.sum(M_scaled ** 2) + 1e-6)
+        return scale * np.sqrt(np.sum(M_scaled ** 2, axis=(-2, -1), keepdims=True) + 1e-6)
 
     def _pade_resolvent(self, M: np.ndarray) -> np.ndarray:
         """
