@@ -161,12 +161,13 @@ class SutraXTrainerNumPy:
         return min_lr + (self.base_lr - min_lr) * cosine_decay
 
     @staticmethod
-    def _clip_tensor(tensor: np.ndarray, max_norm: float) -> np.ndarray:
-        """Clips parameter gradient to maximum Frobenius norm to ensure Lipschitz stability."""
-        norm = float(np.linalg.norm(tensor))
+    def _clip_tensor(tensor: np.ndarray, max_norm: float = 1.0) -> np.ndarray:
+        """Clips parameter gradient to maximum Frobenius norm and [-1.0, 1.0] range to ensure Zero-NaN Lipschitz stability."""
+        tensor = np.nan_to_num(tensor, nan=0.0, posinf=1.0, neginf=-1.0)
+        norm = float(np.sqrt(np.sum(tensor * tensor) + 1e-6))
         if norm > max_norm and norm > 0:
-            return tensor * (max_norm / (norm + 1e-8))
-        return tensor
+            tensor = tensor * (max_norm / (norm + 1e-8))
+        return np.clip(tensor, -1.0, 1.0)
 
     def _adamw_step(
         self,
@@ -178,8 +179,11 @@ class SutraXTrainerNumPy:
     ) -> np.ndarray:
         """
         Executes a sovereign AdamW parameter update in pure NumPy.
-        Tracks 1st moment (momentum) and 2nd moment (variance) to balance coordinate frequencies.
+        Guarantees finite updates, bounded variance, and zero NaNs.
         """
+        grad = np.nan_to_num(grad, nan=0.0, posinf=1.0, neginf=-1.0)
+        grad = np.clip(grad, -1.0, 1.0)
+
         if key not in self.m:
             self.m[key] = np.zeros_like(param)
             self.v[key] = np.zeros_like(param)
@@ -200,7 +204,8 @@ class SutraXTrainerNumPy:
 
         # 3. Decoupled weight decay and adaptive step
         step = (m_hat / (np.sqrt(v_hat) + self.eps)) + weight_decay * param
-        param -= lr * step
+        step = np.nan_to_num(step, nan=0.0, posinf=1.0, neginf=-1.0)
+        param -= lr * np.clip(step, -2.0, 2.0)
         return param
 
     def train_step(
@@ -274,13 +279,59 @@ class SutraXTrainerNumPy:
             # Exact layer input representation for layer l_idx
             layer_in = flat_layer_inputs[l_idx]
 
-            # Distinct orthogonal parameter gradients for each cognitive module using BPTT signals
+            # 1. Holographic Memory State Phi_t for this layer
+            S_layer = states[l_idx]["mrhc_history"][0]  # (B, d, d)
+            Phi_batch = layer.mrhc.madhava_projection(S_layer)  # (B, d, d)
+            Phi_t = np.mean(Phi_batch, axis=0)  # (d, d)
+
+            # 2. Distinct Linear Projections (N, d)
+            Q_l = layer_in @ layer.attractor.W_Q
+            K_l = layer_in @ layer.attractor.W_K
+            V_l = layer_in @ layer.attractor.W_V
+
+            # Sequence reshaping for Attention & Holographic flow
+            Q_seq = Q_l.reshape(B, T, self.cfg.dim)
+            K_seq = K_l.reshape(B, T, self.cfg.dim)
+            V_seq = V_l.reshape(B, T, self.cfg.dim)
+            dh_seq = dh_layer.reshape(B, T, self.cfg.dim)
+
+            # Sequence Attention Score & Softmax
+            scores = np.einsum("btd,bsd->bts", Q_seq, K_seq) / math.sqrt(self.cfg.dim)
+            causal_mask = np.triu(np.full((T, T), -1e9, dtype=np.float32), k=1)
+            scores = scores + causal_mask[np.newaxis, :, :]
+            scores_max = np.max(scores, axis=-1, keepdims=True)
+            exp_scores = np.exp(np.clip(scores - scores_max, -20.0, 0.0))
+            attn_weights = exp_scores / (np.sum(exp_scores, axis=-1, keepdims=True) + 1e-12)
+
+            # Step 1: dW_V (Value Gradient): dV = (attn_weights.T @ dh_layer) + dh_holo_V
+            dV_attn = np.einsum("bts,btd->bsd", attn_weights, dh_seq).reshape(-1, self.cfg.dim)
+            dh_holo_V = (dh_layer @ Phi_t) * 0.1
+            dV = dV_attn + dh_holo_V
+            dW_V = layer_in.T @ dV
+
+            # Step 2: dW_Q (Query Gradient): dQ = (dh_layer @ Phi_t) + (dS_attn @ K) / np.sqrt(d)
+            d_attn_out = np.einsum("btd,bsd->bts", dh_seq, V_seq) * attn_weights
+            dS_attn = d_attn_out - attn_weights * np.sum(d_attn_out, axis=-1, keepdims=True)
+            dQ_attn = (np.einsum("bts,bsd->btd", dS_attn, K_seq) / math.sqrt(self.cfg.dim)).reshape(-1, self.cfg.dim)
+            dQ_holo = dh_layer @ Phi_t
+            dQ = dQ_holo + dQ_attn
+            dW_Q = layer_in.T @ dQ
+
+            # Step 3: dW_K (Key Gradient): dK = (dS_attn.T @ Q) / np.sqrt(d) + dh_holo_K
+            dK_attn = (np.einsum("bts,btd->bsd", dS_attn, Q_seq) / math.sqrt(self.cfg.dim)).reshape(-1, self.cfg.dim)
+            dh_holo_K = (dh_layer @ Phi_t.T) * 0.1
+            dK = dK_attn + dh_holo_K
+            dW_K = layer_in.T @ dK
+
+            # Step 4: dW_mu_q (Active Inference Recognition Gradient):
+            # d_mu_q = beta_kl * (mu_q - mu_p) / (var_p * d) - eta_rec * dh_layer
+            mu_q = layer_in @ layer.attractor.W_mu_q + layer.attractor.b_mu_q
+            mu_p = Q_l @ Phi_t
+            d_mu_q = (self.cfg.beta_kl * (mu_q - mu_p) / (1.0 * self.cfg.dim)) - (self.cfg.gamma_rec * dh_layer)
+            dW_mu_q = layer_in.T @ d_mu_q
+
+            # Module 1: Liquid ODE recurrent and input gradients
             dW_in = layer_in.T @ dh_layer
-            dh_proj = dh_layer @ layer.attractor.W_V.T
-            dW_Q = layer_in.T @ dh_proj
-            dW_V = layer_in.T @ dh_proj
-            dW_K = (layer_in @ layer.attractor.W_Q).T @ dh_layer
-            dW_mu_q = layer_in.T @ dh_proj * 0.5
 
             # Module 1: Liquid ODE recurrent and temporal time-constant gradients
             h_prev_roll = np.roll(layer_in, shift=1, axis=0)
@@ -361,31 +412,42 @@ class SutraXTrainerNumPy:
         if len(self.kl_history) > 200:
             self.kl_history.pop(0)
 
-        # Autonomous Paninian Synaptogenesis Hook (Module 6) - Controlled & Calibrated
+        # Autonomous Paninian Synaptogenesis Hook (Module 6) - Two-Phase Controlled Learning
+        total_steps = getattr(self, "total_training_steps", 1000)
+        is_warmup_phase = (self.step_count < int(0.80 * total_steps))
+
         panini_triggered = False
         if len(self.kl_history) >= 20:
             kl_mean = float(np.mean(self.kl_history))
             kl_std = float(np.std(self.kl_history))
-            adaptive_threshold = max(self.cfg.theta_surprise * 2.0, kl_mean + 3.0 * max(0.1, kl_std))
+            adaptive_threshold = max(self.cfg.theta_surprise * 1.5, kl_mean + 2.5 * max(0.1, kl_std))
         else:
             adaptive_threshold = 1e9  # Let baseline establish first
 
-        # Controlled trigger: only after warmup and on genuine statistical surprise
-        if self.step_count > self.warmup_steps and d_kl > adaptive_threshold:
+        # Controlled trigger: only on genuine statistical surprise exceeding adaptive threshold
+        if d_kl > adaptive_threshold:
             residual = mu_q - mu_p
-            R_sutra, dW_syn, rank, top_sv = self.model.panini.synthesize_sutra(residual, self.model.nyaya.Pi_v)
+            residual_mean = np.mean(residual, axis=0, keepdims=True)
+            R_sutra, dW_syn, rank, top_sv = self.model.panini.synthesize_sutra(residual_mean, self.model.nyaya.Pi_v)
             # Level 2 (Epistemic Learning): Safely ingest discovered invariant into Nyaya Rule Bank
             self.model.nyaya.add_rule(R_sutra)
 
-            # Optional physical weight rewiring (off by default during gradient training to maintain AdamW stability)
-            if getattr(self, "rewire_attention_in_training", False):
-                dW_gentle = dW_syn * 0.0001
-                for layer in self.model.layers:
+            # Phase 1 (First 80% steps): Symbolic only, zero physical weight rewiring!
+            # Phase 2 (Evolution - Last 20% steps): Physical weight injection with beta_rewire = 0.001 + Adam momentum dampening
+            if not is_warmup_phase:
+                beta_rewire = 0.001
+                dW_gentle = dW_syn * beta_rewire
+                for l_idx, layer in enumerate(self.model.layers):
                     layer.attractor.W_Q, layer.attractor.W_V = self.model.panini.rewire_synapses(
                         layer.attractor.W_Q,
                         layer.attractor.W_V,
                         dW_gentle
                     )
+                    # Dampen Adam momentum buffers by 0.5 to prevent optimization shock
+                    if f"l_{l_idx}_W_Q" in self.m:
+                        self.m[f"l_{l_idx}_W_Q"] *= 0.5
+                    if f"l_{l_idx}_W_V" in self.m:
+                        self.m[f"l_{l_idx}_W_V"] *= 0.5
             panini_triggered = True
 
         self.step_count += 1
@@ -421,6 +483,7 @@ class SutraXTrainerNumPy:
         start_time = time.time()
         batches_per_epoch = len(dataset)
         total_steps = epochs * batches_per_epoch
+        self.total_training_steps = total_steps
         # For fine-tuning / resume, zero warmup to prevent shocking settled weights
         warmup_steps = 0 if is_resume else int(total_steps * warmup_ratio)
         min_lr = self.base_lr * min_lr_ratio

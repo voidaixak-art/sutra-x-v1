@@ -102,8 +102,8 @@ class RamanujanMemoryNumPy:
             where M_hat = M / ( ||M||_F + 1 )
         M shape: (B, d, d)
         """
-        # Frobenius norm per batch item: shape (B, 1, 1)
-        frob_norm = np.linalg.norm(M, axis=(-2, -1), keepdims=True)
+        # Safe Frobenius norm per batch item: shape (B, 1, 1) (Zero-NaN guarantee)
+        frob_norm = np.sqrt(np.sum(M * M, axis=(-2, -1), keepdims=True) + 1e-6)
         M_hat = M / (frob_norm + 1.0)
 
         # M_hat^2 = M_hat @ M_hat
@@ -192,8 +192,8 @@ class RamanujanMemoryNumPy:
         U_filtered = U_t @ G_1
         S_raw = self.gamma_mem * S_prev1 + U_filtered
 
-        # Frobenius norm clamping: ||S_t||_F <= c_frob (Lyapunov spectral stability)
-        frob = np.linalg.norm(S_raw, axis=(-2, -1), keepdims=True)
+        # Safe Frobenius norm clamping: ||S_t||_F <= c_frob (Lyapunov spectral stability & Zero-NaN)
+        frob = np.sqrt(np.sum(S_raw * S_raw, axis=(-2, -1), keepdims=True) + 1e-6)
         scale_factor = np.where(frob > self.c_frob, self.c_frob / (frob + 1e-8), 1.0)
         S_t = S_raw * scale_factor
 
@@ -231,7 +231,8 @@ if HAS_TORCH:
         def pade_neumann_resolvent(self, M: torch.Tensor) -> torch.Tensor:
             B = M.shape[0]
             I_d = torch.eye(self.d, device=M.device, dtype=M.dtype).unsqueeze(0).expand(B, -1, -1)
-            frob_norm = torch.linalg.norm(M, dim=(-2, -1), keepdim=True)
+            # Safe Frobenius norm with epsilon (Zero-NaN Autograd guarantee)
+            frob_norm = torch.sqrt(torch.sum(M * M, dim=(-2, -1), keepdim=True) + 1e-6)
             M_hat = M / (frob_norm + 1.0)
             M_hat_sq = torch.bmm(M_hat, M_hat)
             return I_d - M_hat + M_hat_sq
@@ -269,7 +270,8 @@ if HAS_TORCH:
             # S_raw = gamma_mem * S_{t-1} + U_t * G_1
             U_filtered = torch.bmm(U_t, G_1)
             S_raw = self.gamma_mem * S_prev1 + U_filtered
-            frob = torch.linalg.norm(S_raw, dim=(-2, -1), keepdim=True)
+            # Safe Frobenius norm with epsilon (Zero-NaN Autograd guarantee)
+            frob = torch.sqrt(torch.sum(S_raw * S_raw, dim=(-2, -1), keepdim=True) + 1e-6)
             scale_factor = torch.where(frob > self.c_frob, self.c_frob / (frob + 1e-8), torch.ones_like(frob))
             S_t = S_raw * scale_factor
 

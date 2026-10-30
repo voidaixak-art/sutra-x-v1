@@ -157,7 +157,9 @@ class SutraXCognitiveLayerNumPy:
             "k_t": k_t,
             "v_t": v_t,
             "h_proj": h_proj,
-            "S_t": S_t
+            "S_t": S_t,
+            "Phi_S_t": Phi_S_t,
+            "c_t": c_t
         }
 
         return layer_out, new_state, metrics
