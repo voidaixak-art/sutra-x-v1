@@ -245,8 +245,8 @@ class SutraXGenerator:
                 logits, states, _ = self.model.forward_step(curr_token, states, apply_badha=True)
                 step_logits = logits[0].copy()
 
-            # Sample next token with gentle repetition penalty on recent context
-            recent = prompt_tokens[-8:] + generated_token_ids[-16:]
+            # Sample next token: apply repetition penalty strictly to recently generated tokens (never penalize prompt context)
+            recent = generated_token_ids[-16:]
             next_token_id = self.sample_next_token(
                 step_logits,
                 temperature=temperature,
@@ -309,9 +309,9 @@ class SutraXGenerator:
 
 def format_conversational_prompt(prompt: str) -> str:
     """
-    Wraps raw user prompts into the conversational format expected by SUTRA-X:
+    Wraps user questions into conversational format expected by SUTRA-X:
         'User: <prompt>\\nSUTRA-X: '
-    Preserves formatting if already structured as a conversation turn.
+    Preserves raw completions if prompt is an open sentence (e.g. 'Akash Gautam is').
     """
     p = prompt.strip()
     if not p:
@@ -322,7 +322,13 @@ def format_conversational_prompt(prompt: str) -> str:
         return p + " "
     if p.startswith("User:"):
         return f"{p}\nSUTRA-X: "
-    return f"User: {p}\nSUTRA-X: "
+
+    # Check for question cues to distinguish chat questions from raw text completions
+    question_cues = ["?", "who", "what", "where", "when", "why", "how", "क्या", "कौन", "कहाँ", "कब", "क्यों", "कैसे", "बताओ", "बताइए", "हैं?", "है?"]
+    p_lower = p.lower()
+    if any(cue in p_lower for cue in question_cues):
+        return f"User: {p}\nSUTRA-X: "
+    return p
 
 
 def interactive_session(
@@ -375,6 +381,7 @@ def main():
     )
 
     parser.add_argument("--prompt", type=str, default="", help="Input prompt text for completion")
+    parser.add_argument("--raw", action="store_true", help="Generate raw text continuation without conversational wrapping")
     parser.add_argument("--interactive", action="store_true", help="Launch interactive chat session")
     parser.add_argument("--max-tokens", "--max_tokens", type=int, default=48, help="Maximum new tokens to generate")
     parser.add_argument("--temperature", "--temp", type=float, default=0.25, help="Sampling temperature (0.0 for argmax)")
@@ -406,7 +413,7 @@ def main():
         sys.exit(0)
 
     if args.prompt:
-        formatted = format_conversational_prompt(args.prompt)
+        formatted = args.prompt if args.raw else format_conversational_prompt(args.prompt)
         print("\n" + "-" * 70)
         generator.generate(
             prompt=formatted,
