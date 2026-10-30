@@ -160,6 +160,14 @@ class SutraXTrainerNumPy:
         cosine_decay = 0.5 * (1.0 + math.cos(math.pi * progress))
         return min_lr + (self.base_lr - min_lr) * cosine_decay
 
+    @staticmethod
+    def _clip_tensor(tensor: np.ndarray, max_norm: float) -> np.ndarray:
+        """Clips parameter gradient to maximum Frobenius norm to ensure Lipschitz stability."""
+        norm = float(np.linalg.norm(tensor))
+        if norm > max_norm and norm > 0:
+            return tensor * (max_norm / (norm + 1e-8))
+        return tensor
+
     def _adamw_step(
         self,
         param: np.ndarray,
@@ -275,6 +283,17 @@ class SutraXTrainerNumPy:
             if dW_gates.shape != layer.mrhc.W_gates.shape:
                 dW_gates = dW_gates.T
 
+            # Strict parameter gradient norm clipping to prevent optimization leakage & blowups
+            p_clip = self.cfg.grad_clip
+            dW_V = self._clip_tensor(dW_V, p_clip)
+            dW_Q = self._clip_tensor(dW_Q, p_clip)
+            dW_K = self._clip_tensor(dW_K, p_clip)
+            dW_mu_q = self._clip_tensor(dW_mu_q, p_clip)
+            dW_in = self._clip_tensor(dW_in, p_clip)
+            dW_rec = self._clip_tensor(dW_rec, p_clip)
+            dW_tau = self._clip_tensor(dW_tau, p_clip)
+            dW_gates = self._clip_tensor(dW_gates, p_clip)
+
             # Sovereign AdamW updates for all active layer parameters
             self._adamw_step(layer.attractor.W_V, dW_V, f"l_{l_idx}_W_V", self.current_lr * 0.5, self.weight_decay)
             self._adamw_step(layer.attractor.W_Q, dW_Q, f"l_{l_idx}_W_Q", self.current_lr * 0.5, self.weight_decay)
@@ -337,7 +356,7 @@ class SutraXTrainerNumPy:
         if len(self.kl_history) >= 20:
             kl_mean = float(np.mean(self.kl_history))
             kl_std = float(np.std(self.kl_history))
-            adaptive_threshold = max(self.cfg.theta_surprise, kl_mean + 2.5 * max(1e-3, kl_std))
+            adaptive_threshold = max(self.cfg.theta_surprise * 2.0, kl_mean + 3.0 * max(0.1, kl_std))
         else:
             adaptive_threshold = 1e9  # Let baseline establish first
 
@@ -381,7 +400,8 @@ class SutraXTrainerNumPy:
         checkpoint_path: Optional[str] = None,
         use_cosine_decay: bool = True,
         warmup_ratio: float = 0.05,
-        min_lr_ratio: float = 0.20
+        min_lr_ratio: float = 0.20,
+        is_resume: bool = False
     ) -> List[Dict[str, float]]:
         """
         Executes full training across multiple epochs on the dataset.
@@ -391,11 +411,13 @@ class SutraXTrainerNumPy:
         start_time = time.time()
         batches_per_epoch = len(dataset)
         total_steps = epochs * batches_per_epoch
-        warmup_steps = int(total_steps * warmup_ratio)
+        # For fine-tuning / resume, zero warmup to prevent shocking settled weights
+        warmup_steps = 0 if is_resume else int(total_steps * warmup_ratio)
         min_lr = self.base_lr * min_lr_ratio
 
         if verbose:
-            print(f"[*] Starting SUTRA-X Scratch Training for {epochs} Epochs...", flush=True)
+            mode_str = "Fine-Tuning / Resumed" if is_resume else "Scratch"
+            print(f"[*] Starting SUTRA-X {mode_str} Training for {epochs} Epochs...", flush=True)
             print(f"    Vocab Size: {self.cfg.vocab_size} | Seq Len: {dataset.seq_len} | Batch Size: {dataset.batch_size}", flush=True)
             if use_cosine_decay:
                 print(f"    Sovereign Cosine LR Schedule: Peak LR = {self.base_lr:.6f} -> Min LR = {min_lr:.6f} (Warmup: {warmup_steps} steps)", flush=True)
@@ -463,6 +485,15 @@ class SutraXTrainerNumPy:
                       f"PPL: {ppl:.2f} | LR: {avg_lr:.6f} | D_KL: {avg_kl:.4f} | Synaptogenesis: {synaptogenesis_count}",
                       flush=True)
 
+        # Always sync model & master checkpoint to the locked best optimum
+        if checkpoint_path:
+            best_path = checkpoint_path.replace(".npz", "_best.npz") if checkpoint_path.endswith(".npz") else checkpoint_path + "_best.npz"
+            if os.path.exists(best_path):
+                self.load_checkpoint(best_path)
+                self.save_checkpoint(checkpoint_path)
+                if verbose:
+                    print(f"[*] Synced master checkpoint to peak locked optimum (Loss: {self.best_loss:.4f})", flush=True)
+
         if verbose:
             print(f"[SUCCESS] Training complete in {time.time() - start_time:.2f} seconds! (Best Loss: {self.best_loss:.4f})", flush=True)
         return epoch_metrics
@@ -470,8 +501,9 @@ class SutraXTrainerNumPy:
     def save_checkpoint(self, filepath: str):
         """Serializes all model weights, rule banks, and optimizer moments to standard .npz file."""
         self.model.save_to_npz(filepath, step_count=self.step_count)
-        # Append optimizer moments
+        # Append optimizer moments and locked best loss
         data = dict(np.load(filepath))
+        data["best_loss"] = np.array(self.best_loss, dtype=np.float32)
         for k, arr in self.m.items():
             data[f"opt_m_{k}"] = arr
         for k, arr in self.v.items():
@@ -484,6 +516,8 @@ class SutraXTrainerNumPy:
         step_count = self.model.load_from_npz(filepath)
         self.step_count = step_count
         data = np.load(filepath)
+        if "best_loss" in data.files:
+            self.best_loss = float(data["best_loss"])
         for k in data.files:
             if k.startswith("opt_m_"):
                 self.m[k[len("opt_m_"):]] = data[k].astype(np.float32)
@@ -652,16 +686,18 @@ if HAS_TORCH:
             use_cosine_decay: bool = True,
             warmup_ratio: float = 0.05,
             min_lr_ratio: float = 0.20,
-            early_stopping_patience: int = 5
+            early_stopping_patience: int = 5,
+            is_resume: bool = False
         ) -> List[Dict[str, float]]:
             start_time = time.time()
             batches_per_epoch = len(dataset)
             total_steps = epochs * batches_per_epoch
-            warmup_steps = int(total_steps * warmup_ratio)
+            warmup_steps = 0 if is_resume else int(total_steps * warmup_ratio)
             min_lr = self.base_lr * min_lr_ratio
 
             if verbose:
-                print(f"[*] Starting SUTRA-X PyTorch Training on Device: {self.device}...", flush=True)
+                mode_str = "Fine-Tuning / Resumed" if is_resume else "Scratch"
+                print(f"[*] Starting SUTRA-X PyTorch {mode_str} Training on Device: {self.device}...", flush=True)
                 print(f"    Epochs: {epochs} | Vocab: {self.cfg.vocab_size} | SeqLen: {dataset.seq_len} | BatchSize: {dataset.batch_size}", flush=True)
                 if use_cosine_decay:
                     print(f"    Cosine LR Schedule: Peak LR = {self.base_lr:.6f} -> Min LR = {min_lr:.6f} (Warmup: {warmup_steps} steps)", flush=True)
@@ -736,19 +772,34 @@ if HAS_TORCH:
                           f"PPL: {ppl:.2f} | LR: {avg_lr:.6f} | D_KL: {avg_kl:.4f} | Synaptogenesis: {synaptogenesis_count}",
                           flush=True)
 
+            # Always sync model & master checkpoint to the locked best optimum
+            if checkpoint_path:
+                best_path = checkpoint_path.replace(".npz", "_best.npz") if checkpoint_path.endswith(".npz") else checkpoint_path + "_best.npz"
+                if os.path.exists(best_path):
+                    self.load_checkpoint(best_path)
+                    self.save_checkpoint(checkpoint_path)
+                    if verbose:
+                        print(f"[*] Synced master checkpoint to peak locked optimum (Loss: {self.best_loss:.4f})", flush=True)
+
             if verbose:
                 print(f"[SUCCESS] Training complete in {time.time() - start_time:.2f} seconds! (Best Loss: {self.best_loss:.4f})", flush=True)
             return epoch_metrics
 
         def save_checkpoint(self, filepath: str):
-            """Serializes PyTorch model weights to standard .npz format."""
+            """Serializes PyTorch model weights and best loss metadata to standard .npz format."""
             self.model.save_to_npz(filepath, step_count=self.step_count)
+            data = dict(np.load(filepath))
+            data["best_loss"] = np.array(self.best_loss, dtype=np.float32)
+            np.savez_compressed(filepath, **data)
             print(f"[*] Checkpoint cleanly serialized to {filepath}")
 
         def load_checkpoint(self, filepath: str) -> int:
             """Loads and restores model weights from .npz format."""
             step_count = self.model.load_from_npz(filepath)
             self.step_count = step_count
+            data = np.load(filepath)
+            if "best_loss" in data.files:
+                self.best_loss = float(data["best_loss"])
             print(f"[*] Checkpoint restored cleanly from {filepath}")
             return step_count
 

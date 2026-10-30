@@ -208,18 +208,25 @@ def train_pipeline(
     print(f"[*] Prepared Dataset: {dataset.num_samples} sequences, {len(dataset)} batches per epoch.")
 
     # Step 4: Training Engine Execution
-    if resume and os.path.exists(weights_path):
-        print(f"[*] Resuming optimization from existing checkpoint: {weights_path}")
-        trainer.load_checkpoint(weights_path)
+    if resume:
+        best_candidate = weights_path.replace(".npz", "_best.npz") if weights_path.endswith(".npz") else weights_path + "_best.npz"
+        load_path = best_candidate if os.path.exists(best_candidate) else weights_path
+        if os.path.exists(load_path):
+            print(f"[*] Resuming optimization from peak optimum checkpoint: {load_path}")
+            trainer.load_checkpoint(load_path)
+        else:
+            print(f"[!] Resume requested but checkpoint not found at {load_path}. Starting fresh.")
+
     trainer.fit(
         dataset,
         epochs=epochs,
         max_steps_per_epoch=max_steps_per_epoch,
         verbose=True,
-        checkpoint_path=weights_path
+        checkpoint_path=weights_path,
+        is_resume=resume
     )
 
-    # Step 5: Save Weights Checkpoint
+    # Step 5: Save Weights Checkpoint (Ensures master checkpoint matches peak locked optimum)
     trainer.save_checkpoint(weights_path)
 
     print("-" * 70)
