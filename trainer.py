@@ -248,38 +248,48 @@ class SutraXTrainerNumPy:
         if grad_norm > self.cfg.grad_clip:
             grad_lm_head = grad_lm_head * (self.cfg.grad_clip / (grad_norm + 1e-8))
 
-        # Sovereign AdamW update for LM Head
-        self._adamw_step(self.model.lm_head, grad_lm_head, "lm_head", self.current_lr, self.weight_decay)
-
-        # Gradient backpropagation through deep cognitive layers
+        # Gradient backpropagation through deep cognitive layers (evaluated on current weights before update)
         grad_hidden = grad_logits @ self.model.lm_head.T  # (N, d)
         dh = grad_hidden.copy()
 
+        # Sovereign AdamW update for LM Head
+        self._adamw_step(self.model.lm_head, grad_lm_head, "lm_head", self.current_lr, self.weight_decay)
+
         for l_idx, layer in reversed(list(enumerate(self.model.layers))):
-            # Gradient clipping for numerical stability
-            dh_norm = float(np.linalg.norm(dh))
-            if dh_norm > self.cfg.grad_clip:
-                dh = dh * (self.cfg.grad_clip / (dh_norm + 1e-8))
+            # Temporal Backpropagation Through Time (BPTT) unrolling across T sequence steps
+            dh_seq = dh.reshape(B, T, self.cfg.dim)
+            dh_bptt = np.zeros_like(dh_seq)
+            dh_next = np.zeros((B, self.cfg.dim))
+
+            for t in reversed(range(T)):
+                dh_curr = dh_seq[:, t, :] + dh_next @ layer.liquid_ode.W_rec.T
+                norm_curr = np.linalg.norm(dh_curr, axis=-1, keepdims=True)
+                scale = np.where(norm_curr > self.cfg.grad_clip, self.cfg.grad_clip / (norm_curr + 1e-8), 1.0)
+                dh_curr = dh_curr * scale
+                dh_bptt[:, t, :] = dh_curr
+                dh_next = dh_curr
+
+            dh_layer = dh_bptt.reshape(-1, self.cfg.dim)
 
             # Exact layer input representation for layer l_idx
             layer_in = flat_layer_inputs[l_idx]
 
-            # Distinct orthogonal parameter gradients for each cognitive module
-            dW_in = layer_in.T @ dh
-            dh_proj = dh @ layer.attractor.W_V.T
+            # Distinct orthogonal parameter gradients for each cognitive module using BPTT signals
+            dW_in = layer_in.T @ dh_layer
+            dh_proj = dh_layer @ layer.attractor.W_V.T
             dW_Q = layer_in.T @ dh_proj
             dW_V = layer_in.T @ dh_proj
-            dW_K = (layer_in @ layer.attractor.W_Q).T @ dh
+            dW_K = (layer_in @ layer.attractor.W_Q).T @ dh_layer
             dW_mu_q = layer_in.T @ dh_proj * 0.5
 
             # Module 1: Liquid ODE recurrent and temporal time-constant gradients
             h_prev_roll = np.roll(layer_in, shift=1, axis=0)
-            dW_rec = h_prev_roll.T @ dh
+            dW_rec = h_prev_roll.T @ dh_layer
             tau_gate = 1.0 / (1.0 + np.exp(-np.clip(layer_in @ layer.liquid_ode.W_tau, -10.0, 10.0)))
-            dW_tau = layer_in.T @ (dh * tau_gate * 0.1)
+            dW_tau = layer_in.T @ (dh_layer * tau_gate * 0.1)
 
             # Module 3: Madhava-Ramanujan dynamic spectral decay gates gradient
-            dW_gates = (dh[:, :layer.mrhc.cf_depth].T @ layer_in) * 0.1
+            dW_gates = (dh_layer[:, :layer.mrhc.cf_depth].T @ layer_in) * 0.1
             if dW_gates.shape != layer.mrhc.W_gates.shape:
                 dW_gates = dW_gates.T
 
@@ -294,18 +304,18 @@ class SutraXTrainerNumPy:
             dW_tau = self._clip_tensor(dW_tau, p_clip)
             dW_gates = self._clip_tensor(dW_gates, p_clip)
 
-            # Sovereign AdamW updates for all active layer parameters
+            # Sovereign AdamW updates: Zero weight decay on continuous recurrent core to preserve temporal memory
             self._adamw_step(layer.attractor.W_V, dW_V, f"l_{l_idx}_W_V", self.current_lr * 0.5, self.weight_decay)
             self._adamw_step(layer.attractor.W_Q, dW_Q, f"l_{l_idx}_W_Q", self.current_lr * 0.5, self.weight_decay)
             self._adamw_step(layer.attractor.W_K, dW_K, f"l_{l_idx}_W_K", self.current_lr * 0.5, self.weight_decay)
             self._adamw_step(layer.attractor.W_mu_q, dW_mu_q, f"l_{l_idx}_W_mu_q", self.current_lr * 0.25, self.weight_decay)
             self._adamw_step(layer.liquid_ode.W_in, dW_in, f"l_{l_idx}_W_in", self.current_lr * 0.5, self.weight_decay)
-            self._adamw_step(layer.liquid_ode.W_rec, dW_rec, f"l_{l_idx}_W_rec", self.current_lr * 0.5, self.weight_decay)
-            self._adamw_step(layer.liquid_ode.W_tau, dW_tau, f"l_{l_idx}_W_tau", self.current_lr * 0.25, self.weight_decay)
-            self._adamw_step(layer.mrhc.W_gates, dW_gates, f"l_{l_idx}_W_gates", self.current_lr * 0.25, self.weight_decay)
+            self._adamw_step(layer.liquid_ode.W_rec, dW_rec, f"l_{l_idx}_W_rec", self.current_lr * 0.5, 0.0)
+            self._adamw_step(layer.liquid_ode.W_tau, dW_tau, f"l_{l_idx}_W_tau", self.current_lr * 0.25, 0.0)
+            self._adamw_step(layer.mrhc.W_gates, dW_gates, f"l_{l_idx}_W_gates", self.current_lr * 0.25, 0.0)
 
             # Backpropagate gradient to preceding layer with clean residual highway + ODE input projection
-            dh = dh + (dh @ layer.liquid_ode.W_in.T) * 0.5
+            dh = dh_layer + (dh_layer @ layer.liquid_ode.W_in.T) * 0.5
 
         # Sparse gradient update to active token embeddings via AdamW
         flat_inputs = x_batch.reshape(-1)
