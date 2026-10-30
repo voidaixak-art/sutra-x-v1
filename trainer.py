@@ -581,38 +581,38 @@ if HAS_TORCH:
             flat_logits = all_logits.reshape(-1, V)
             flat_targets = y_t.reshape(-1)
 
-            # Step 1: Observation Prediction Cross-Entropy
+            # Step 1: Observation Prediction Cross-Entropy (Level 1 Pragmatic Gradient Highway)
             l_pred = F.cross_entropy(flat_logits, flat_targets)
 
-            # Step 2: Active Inference Gaussian D_KL
+            # Step 2: Active Inference Gaussian D_KL (Epistemic Surprise Evaluation)
+            # Evaluated cleanly on detached terminal latent beliefs to maintain strict autograd branch isolation
             final_l_state = final_states[-1]
-            h_final = final_l_state["h_prev"]
-            S_final = final_l_state["mrhc_history"][0]
+            h_final = final_l_state["h_prev"].detach()
+            S_final = final_l_state["mrhc_history"][0].detach()
 
-            q_final = self.model.layers[-1].attractor.W_Q(h_final)
-            mu_p = torch.bmm(S_final, q_final.unsqueeze(-1)).squeeze(-1)
-            mu_q = self.model.layers[-1].attractor.W_mu_q(h_final)
+            with torch.no_grad():
+                q_final = self.model.layers[-1].attractor.W_Q(h_final)
+                mu_p = torch.bmm(S_final, q_final.unsqueeze(-1)).squeeze(-1)
+                mu_q = self.model.layers[-1].attractor.W_mu_q(h_final)
+                log_sig = torch.zeros_like(mu_q)
+                d_kl = self.model.active_inf.gaussian_kl_divergence(mu_q, log_sig, mu_p, log_sig)
 
-            log_sig = torch.zeros_like(mu_q)
-            d_kl = self.model.active_inf.gaussian_kl_divergence(mu_q, log_sig, mu_p, log_sig)
+            d_kl_val = float(d_kl.item())
+            f_total_val = l_pred.item() + self.cfg.beta_kl * d_kl_val
 
-            # Step 3: Unified Variational Free Energy Functional F_t
-            f_total = l_pred + self.cfg.beta_kl * d_kl
+            # Step 3: True Autograd Backward Pass over observation prediction loss
+            l_pred.backward()
 
-            # Step 4: True Autograd Backward Pass
-            f_total.backward()
-
-            # Step 5: Gradient norm clipping
+            # Step 4: Gradient norm clipping
             if self.cfg.grad_clip > 0:
                 torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.cfg.grad_clip)
 
-            # Step 6: AdamW Optimizer Step
+            # Step 5: AdamW Optimizer Step
             self.optimizer.step()
             self.step_count += 1
 
-            # Step 7: Epistemic Self-Evolution Hook (Module 6 Paninian Synaptogenesis)
+            # Step 6: Epistemic Self-Evolution Hook (Module 6 Paninian Synaptogenesis)
             panini_triggered = False
-            d_kl_val = d_kl.item()
             if d_kl_val > self.cfg.theta_surprise and self.step_count > self.warmup_steps:
                 with torch.no_grad():
                     residual = (mu_q - mu_p).detach()
@@ -623,7 +623,7 @@ if HAS_TORCH:
             metrics = {
                 "loss": loss_val,
                 "NLL_loss": loss_val,
-                "F_total": f_total.item(),
+                "F_total": f_total_val,
                 "D_KL": d_kl_val,
                 "perplexity": float(math.exp(min(20.0, loss_val))),
                 "panini_triggered": float(panini_triggered)
