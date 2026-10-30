@@ -229,6 +229,10 @@ class SutraXGenerator:
         curr_token = prompt_tokens[-1]
         accumulated_text = ""
         decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        stop_markers = ["\nUser:", "\n[Akash Ji]", "\n[", "\nSUTRA-X:"]
+        max_marker_len = max(len(m) for m in stop_markers)
+        stream_buffer = ""
+        hit_stop = False
 
         # Step 2: Autoregressive Generation Loop with Real-Time Streaming
         for _ in range(max_new_tokens):
@@ -264,12 +268,9 @@ class SutraXGenerator:
             chunk = decoder.decode(token_bytes, final=False)
             if chunk:
                 accumulated_text += chunk
-                if stream:
-                    print(chunk, end="", flush=True)
+                stream_buffer += chunk
 
-            # Stop if model starts generating the next user turn or prompt marker
-            stop_markers = ["\nUser:", "\n[Akash Ji]", "\n[", "\nSUTRA-X:"]
-            hit_stop = False
+            # Check if any stop marker has appeared in accumulated_text
             for marker in stop_markers:
                 if marker in accumulated_text:
                     hit_stop = True
@@ -277,21 +278,51 @@ class SutraXGenerator:
             if hit_stop:
                 break
 
+            # Safe streaming: only flush characters beyond the stop marker lookahead horizon
+            if stream and len(stream_buffer) > max_marker_len:
+                safe_len = len(stream_buffer) - max_marker_len
+                print(stream_buffer[:safe_len], end="", flush=True)
+                stream_buffer = stream_buffer[safe_len:]
+
         final_chunk = decoder.decode(b"", final=True)
         if final_chunk:
             accumulated_text += final_chunk
-            if stream:
-                print(final_chunk, end="", flush=True)
+            stream_buffer += final_chunk
 
         # Clean trailing stop markers from accumulated output
-        for marker in ["\nUser:", "\n[Akash Ji]", "\n[", "\nSUTRA-X:"]:
+        for marker in stop_markers:
             if marker in accumulated_text:
                 accumulated_text = accumulated_text.split(marker)[0]
 
+        # Flush remainder of stream buffer excluding stop markers
         if stream:
+            remainder = stream_buffer
+            for marker in stop_markers:
+                if marker in remainder:
+                    remainder = remainder.split(marker)[0]
+            if remainder:
+                print(remainder, end="", flush=True)
             print()  # Final newline
 
         return accumulated_text
+
+
+def format_conversational_prompt(prompt: str) -> str:
+    """
+    Wraps raw user prompts into the conversational format expected by SUTRA-X:
+        'User: <prompt>\\nSUTRA-X: '
+    Preserves formatting if already structured as a conversation turn.
+    """
+    p = prompt.strip()
+    if not p:
+        return p
+    if "SUTRA-X:" in p:
+        if not p.endswith("SUTRA-X:"):
+            return p
+        return p + " "
+    if p.startswith("User:"):
+        return f"{p}\nSUTRA-X: "
+    return f"User: {p}\nSUTRA-X: "
 
 
 def interactive_session(
@@ -375,22 +406,24 @@ def main():
         sys.exit(0)
 
     if args.prompt:
+        formatted = format_conversational_prompt(args.prompt)
         print("\n" + "-" * 70)
         generator.generate(
-            prompt=args.prompt,
+            prompt=formatted,
             max_new_tokens=args.max_tokens,
             temperature=args.temperature,
             top_k=args.top_k,
             top_p=args.top_p,
             repetition_penalty=args.repetition_penalty,
-            stream=True
+            stream=True,
+            echo_prompt=True
         )
         print("-" * 70 + "\n")
         sys.exit(0)
 
     # If no prompt or interactive flag provided, show quick demonstration
-    demo_prompt = "नव्य-न्याय दर्शन में"
-    print(f"\n[*] No prompt specified. Running demonstration with: '{demo_prompt}'")
+    demo_prompt = format_conversational_prompt("श्रीनिवास रामानुजन कौन थे?")
+    print(f"\n[*] No prompt specified. Running demonstration with: '{demo_prompt.strip()}'")
     print("-" * 70)
     generator.generate(
         prompt=demo_prompt,
@@ -399,7 +432,8 @@ def main():
         top_k=args.top_k,
         top_p=args.top_p,
         repetition_penalty=args.repetition_penalty,
-        stream=True
+        stream=True,
+        echo_prompt=True
     )
     print("-" * 70 + "\n")
 
