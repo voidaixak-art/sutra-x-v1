@@ -27,6 +27,10 @@
    - Core engine files (`config.py`, `tokenizer.py`, `liquid_ode.py`, etc.) must remain 100% pure architectural logic. Never embed hardcoded dummy strings or test runners inside production code.
    - All datasets must strictly reside in `data/` (e.g., `data/sutra_benchmark.txt`).
    - All verification scripts must strictly reside in `tests/` (e.g., `tests/test_*.py`).
+7. **ZERO TRANSFORMER POLLUTION (Pure SUTRA-X Mathematics Only):**
+   - NEVER inject Transformer-specific shortcuts, crutches, or heuristics (such as static token residual bypasses like Karpathy nanoGPT `x + F(x)`, static KV-caches, or attention shortcuts).
+   - SUTRA-X is a fundamentally different sovereign neuro-symbolic continuous dynamical system (Pratibha Liquid ODE + Madhava-Ramanujan Continued Fractions + Navya-Nyaya Logic Delimiters).
+   - Borrowing Transformer crutches destroys the continuous ODE dynamics and causes Bigram Markov collapse. Every transition must strictly emerge from the continuous state equations formulated in `sutra_x_v2_clean.txt`.
 
 ---
 

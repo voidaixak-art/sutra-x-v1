@@ -49,6 +49,11 @@
    - All benchmark and training datasets must reside in `data/` (e.g. `data/sutra_benchmark.txt`).
    - All test verification suites must reside in `tests/` (e.g. `tests/test_*.py`).
 
+8. **ZERO TRANSFORMER POLLUTION (Pure SUTRA-X Mathematics Only):**
+   - NEVER borrow or paste Transformer-specific shortcuts, crutches, or heuristics (such as Karpathy nanoGPT static residual bypasses `x + F(x)`, static Softmax KV-caches, or attention shortcuts).
+   - SUTRA-X is a fundamentally different sovereign neuro-symbolic continuous dynamical system (Pratibha Liquid ODE + Madhava-Ramanujan Continued Fractions + Navya-Nyaya Delimiters).
+   - Borrowing Transformer shortcuts breaks ODE recurrence and causes Bigram Markov collapse. Every token prediction must strictly emerge from the continuous state equations in `sutra_x_v2_clean.txt`.
+
 ---
 
 ## 2. THE 11-FILE PYTHON ARCHITECTURAL SKELETON
