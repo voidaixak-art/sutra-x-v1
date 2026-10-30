@@ -146,7 +146,7 @@ class SutraXCognitiveLayerNumPy:
         layer_out = layer_norm_np(x_t + h_proj + c_t)
 
         new_state = {
-            "h_prev": h_t,
+            "h_prev": h_star,
             "mrhc_history": new_mrhc_hist
         }
 
@@ -561,7 +561,7 @@ if HAS_TORCH:
             layer_out = layer_norm_torch(x_t + h_proj + c_t)
 
             new_state = {
-                "h_prev": h_t,
+                "h_prev": h_star,
                 "mrhc_history": new_mrhc_hist
             }
 

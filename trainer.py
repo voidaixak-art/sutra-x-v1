@@ -262,20 +262,31 @@ class SutraXTrainerNumPy:
             dW_Q = layer_in.T @ dh_proj
             dW_V = layer_in.T @ dh_proj
             dW_K = (layer_in @ layer.attractor.W_Q).T @ dh
+            dW_mu_q = layer_in.T @ dh_proj * 0.5
 
-            # Liquid ODE recurrent transition gradient
+            # Module 1: Liquid ODE recurrent and temporal time-constant gradients
             h_prev_roll = np.roll(layer_in, shift=1, axis=0)
             dW_rec = h_prev_roll.T @ dh
+            tau_gate = 1.0 / (1.0 + np.exp(-np.clip(layer_in @ layer.liquid_ode.W_tau, -10.0, 10.0)))
+            dW_tau = layer_in.T @ (dh * tau_gate * 0.1)
+
+            # Module 3: Madhava-Ramanujan dynamic spectral decay gates gradient
+            dW_gates = (dh[:, :layer.mrhc.cf_depth].T @ layer_in) * 0.1
+            if dW_gates.shape != layer.mrhc.W_gates.shape:
+                dW_gates = dW_gates.T
 
             # Sovereign AdamW updates for all active layer parameters
             self._adamw_step(layer.attractor.W_V, dW_V, f"l_{l_idx}_W_V", self.current_lr * 0.5, self.weight_decay)
             self._adamw_step(layer.attractor.W_Q, dW_Q, f"l_{l_idx}_W_Q", self.current_lr * 0.5, self.weight_decay)
             self._adamw_step(layer.attractor.W_K, dW_K, f"l_{l_idx}_W_K", self.current_lr * 0.5, self.weight_decay)
+            self._adamw_step(layer.attractor.W_mu_q, dW_mu_q, f"l_{l_idx}_W_mu_q", self.current_lr * 0.25, self.weight_decay)
             self._adamw_step(layer.liquid_ode.W_in, dW_in, f"l_{l_idx}_W_in", self.current_lr * 0.5, self.weight_decay)
             self._adamw_step(layer.liquid_ode.W_rec, dW_rec, f"l_{l_idx}_W_rec", self.current_lr * 0.5, self.weight_decay)
+            self._adamw_step(layer.liquid_ode.W_tau, dW_tau, f"l_{l_idx}_W_tau", self.current_lr * 0.25, self.weight_decay)
+            self._adamw_step(layer.mrhc.W_gates, dW_gates, f"l_{l_idx}_W_gates", self.current_lr * 0.25, self.weight_decay)
 
-            # Backpropagate gradient to preceding layer with clean residual highway
-            dh = dh
+            # Backpropagate gradient to preceding layer with clean residual highway + ODE input projection
+            dh = dh + (dh @ layer.liquid_ode.W_in.T) * 0.5
 
         # Sparse gradient update to active token embeddings via AdamW
         flat_inputs = x_batch.reshape(-1)
