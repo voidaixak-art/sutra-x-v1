@@ -345,8 +345,8 @@ def main():
 
     parser.add_argument("--prompt", type=str, default="", help="Input prompt text for completion")
     parser.add_argument("--interactive", action="store_true", help="Launch interactive chat session")
-    parser.add_argument("--max-tokens", type=int, default=48, help="Maximum new tokens to generate")
-    parser.add_argument("--temperature", type=float, default=0.25, help="Sampling temperature (0.0 for argmax)")
+    parser.add_argument("--max-tokens", "--max_tokens", type=int, default=48, help="Maximum new tokens to generate")
+    parser.add_argument("--temperature", "--temp", type=float, default=0.25, help="Sampling temperature (0.0 for argmax)")
     parser.add_argument("--top-k", type=int, default=25, help="Top-K candidate filtering")
     parser.add_argument("--top-p", type=float, default=0.85, help="Top-P nucleus filtering")
     parser.add_argument("--thinking-steps", type=int, default=4, help="System-2 recursive thinking cycles")
