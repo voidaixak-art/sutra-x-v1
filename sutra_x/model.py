@@ -34,9 +34,9 @@ from torch.nn import functional as F
 @dataclass
 class SutraConfig:
     """Master Hyperparameters for SUTRA-X Cognitive Architecture."""
-    # Metric Geometry
-    n_embd: int = 128               # Semantic coordinate dimension d
-    n_layer: int = 4                # Depth of cognitive stack (L)
+    # Metric Geometry (Deep Scaled Brain)
+    n_embd: int = 256               # Semantic coordinate dimension d
+    n_layer: int = 8                # Depth of cognitive stack (L)
     n_head: int = 8                 # Kept for nanoGPT drop-in compatibility
     vocab_size: int = 50257         # Standard Tiktoken GPT-2 vocabulary
     block_size: int = 256           # Maximum sequence context horizon

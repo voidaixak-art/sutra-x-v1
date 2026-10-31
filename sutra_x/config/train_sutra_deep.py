@@ -11,9 +11,9 @@ batch_size = 4
 block_size = 64
 gradient_accumulation_steps = 1
 
-# SUTRA-X Architecture
-n_layer = 4
-n_embd = 128
+# SUTRA-X Architecture (Deep Scaled Brain)
+n_layer = 8
+n_embd = 256
 k_rec = 4
 depth = 3
 r_v = 16

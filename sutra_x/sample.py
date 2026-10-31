@@ -91,7 +91,7 @@ if init_from == 'resume' and os.path.exists(ckpt_path):
     print(f"[SUTRA-X INFERENCE] Checkpoint loaded (iter {checkpoint.get('iter_num', 0)}, best val loss {checkpoint.get('best_val_loss', 0.0):.4f})")
 else:
     print("[SUTRA-X INFERENCE] No checkpoint found or scratch mode requested. Using baseline model...")
-    sutra_conf = SutraConfig(n_layer=4, n_embd=128, block_size=64)
+    sutra_conf = SutraConfig(n_layer=8, n_embd=256, block_size=64)
     model = SutraModel(sutra_conf)
 
 model.eval()

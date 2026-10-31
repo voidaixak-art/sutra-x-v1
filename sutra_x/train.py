@@ -63,9 +63,9 @@ batch_size = 4                  # Micro-batch size per optimization step
 block_size = 64                 # Context sequence length (tokens per sample)
 gradient_accumulation_steps = 1 # Accumulate gradients over micro-steps
 
-# SUTRA-X Architecture Hyperparameters
-n_layer = 4                     # Number of cognitive layers
-n_embd = 128                    # Semantic coordinate dimension
+# SUTRA-X Architecture Hyperparameters (Deep Scaled Brain)
+n_layer = 8                     # Number of cognitive layers (8 deep layers)
+n_embd = 256                    # Semantic coordinate dimension (256-dim)
 k_rec = 4                       # System-2 recursive Banach contraction cycles
 depth = 3                       # Ramanujan Continued-Fraction depth
 r_v = 16                        # Navya-Nyaya Avacchedaka delimiter rank
