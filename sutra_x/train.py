@@ -52,29 +52,29 @@ from sutra_x.model import SutraConfig, SutraModel
 # I/O Settings
 out_dir = 'out_sutra'
 eval_interval = 25              # Frequency of validation evaluation
-log_interval = 1                # Frequency of console logging
-eval_iters = 10                 # Batches used to estimate validation loss
+log_interval = 10               # Frequency of console logging
+eval_iters = 5                  # Batches used to estimate validation loss (~10s)
 always_save_checkpoint = True   # Always save best checkpoint
 init_from = 'scratch'           # 'scratch' or 'resume'
 
-# Data Settings
+# Data Settings (Memory-Optimized Uniformity)
 dataset = 'universe_v2'
-batch_size = 16                 # Micro-batch size per optimization step
-block_size = 128                # Context sequence length (128 tokens ~ 100 words)
-gradient_accumulation_steps = 4 # Accumulate gradients over micro-steps (effective batch = 64)
+batch_size = 4                  # Micro-batch size per optimization step (VRAM safe)
+block_size = 64                 # Context sequence length (64 tokens)
+gradient_accumulation_steps = 16 # Accumulate gradients over micro-steps (effective batch = 64)
 
 # SUTRA-X Architecture Hyperparameters (v2.1 Scaled Brain ~22.80M params)
 n_layer = 10                    # Number of cognitive layers (10 deep layers)
 n_embd = 288                    # Semantic coordinate dimension (288-dim)
-k_rec = 4                       # System-2 recursive Banach contraction cycles
-depth = 3                       # Ramanujan Continued-Fraction depth
+k_rec = 3                       # System-2 recursive Banach contraction cycles
+depth = 2                       # Ramanujan Continued-Fraction depth
 r_v = 16                        # Navya-Nyaya Avacchedaka delimiter rank
 dropout = 0.0                   # Regularization dropout probability
 bias = True                     # Learnable bias in projections
 
-# AdamW Optimizer Settings (Karpathy Parity)
-learning_rate = 3e-4            # Max learning rate
-max_iters = 500                 # Total training iterations (customizable)
+# AdamW Optimizer Settings (Chinchilla Cosine Schedule)
+learning_rate = 3.5e-4          # Max learning rate for 10-layer depth
+max_iters = 1800                # Total training iterations
 weight_decay = 0.01             # Weight decay for 2D matrix weights
 beta1 = 0.9                     # AdamW beta 1
 beta2 = 0.95                    # AdamW beta 2
@@ -82,9 +82,9 @@ grad_clip = 1.0                 # Gradient norm clipping threshold
 
 # Learning Rate Decay Settings (Chinchilla Cosine with Warmup)
 decay_lr = True
-warmup_iters = 20               # Linear warmup steps
-lr_decay_iters = 500            # Should be roughly equal to max_iters
-min_lr = 3e-5                   # Minimum learning rate (learning_rate / 10)
+warmup_iters = 50               # Linear warmup steps
+lr_decay_iters = 1800           # Should be roughly equal to max_iters
+min_lr = 3.5e-5                 # Minimum learning rate (learning_rate / 10)
 
 # SUTRA-X Epistemic & Synaptogenesis Settings
 synaptogenesis_interval = 50    # Interval to check and trigger Paninian SVD surgery

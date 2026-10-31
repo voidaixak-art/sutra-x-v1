@@ -34,12 +34,12 @@ from torch.nn import functional as F
 @dataclass
 class SutraConfig:
     """Master Hyperparameters for SUTRA-X Cognitive Architecture."""
-    # Metric Geometry (SUTRA-X v2.1 Scaled Brain)
+    # Metric Geometry (SUTRA-X v2.1 Scaled Brain ~22.80M)
     n_embd: int = 288               # Semantic coordinate dimension d (288-dim)
     n_layer: int = 10               # Depth of cognitive stack (L = 10 layers)
     n_head: int = 8                 # Kept for nanoGPT drop-in compatibility
     vocab_size: int = 50257         # Standard Tiktoken GPT-2 vocabulary
-    block_size: int = 128           # Context horizon (128 tokens)
+    block_size: int = 64            # Sequence context horizon (64 tokens)
     dropout: float = 0.0            # Regularization dropout probability
     bias: bool = True               # Trainable bias in linear projections
 
@@ -48,11 +48,11 @@ class SutraConfig:
     tau_base: float = 2.5           # Baseline continuous time-constant offset
 
     # Module 2: System-2 Predictive Attractor Loop
-    k_rec: int = 4                  # Internal recursive reasoning cycles (Banach contraction)
+    k_rec: int = 3                  # Internal recursive reasoning cycles (Banach contraction)
     gamma_rec: float = 0.01         # Contraction step size (Lemma 2: gamma_rec < 2 / sigma_max)
 
     # Module 3: Madhava-Ramanujan O(1) Continued-Fraction Memory
-    depth: int = 3                  # Resolvent continued-fraction depth
+    depth: int = 2                  # Resolvent continued-fraction depth
     gamma_mem: float = 0.95         # Memory state persistence factor
 
     # Module 4: Navya-Nyaya Epistemic Delimiters & Badha Gate
