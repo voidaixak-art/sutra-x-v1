@@ -99,7 +99,7 @@ model.to(device)
 
 
 # -----------------------------------------------------------------------------
-# 4. Prompt Encoding & Autoregressive Sampling Loop
+# 4. Real-Time Streaming Generation (Typewriter Effect)
 # -----------------------------------------------------------------------------
 
 enc = tiktoken.get_encoding("gpt2")
@@ -111,17 +111,48 @@ prompt = prompt.replace('\\n', '\n')
 start_ids = encode(prompt)
 x = torch.tensor(start_ids, dtype=torch.long, device=device)[None, ...]
 
+@torch.no_grad()
+def generate_stream(model, idx, max_new_tokens, temperature=1.0, top_k=None):
+    """
+    Yields newly generated token strings one by one in real-time (typewriter streaming).
+    Can be imported by sample.py, chat.py, or any future Web UI.
+    """
+    for _ in range(max_new_tokens):
+        idx_cond = idx if idx.size(1) <= model.config.block_size else idx[:, -model.config.block_size:]
+        logits, _ = model(idx_cond)
+        logits = logits[:, -1, :] / max(temperature, 1e-5)
+        if top_k is not None:
+            v, _ = torch.topk(logits, min(top_k, logits.size(-1)))
+            logits[logits < v[:, [-1]]] = -float('Inf')
+        probs = torch.nn.functional.softmax(logits, dim=-1)
+        idx_next = torch.multinomial(probs, num_samples=1)
+        token_id = idx_next.item()
+        token_str = decode([token_id])
+        # Smart Stop: Automatically halt when the model finishes its answer
+        if token_id == 50256 or token_id == 12982 or token_str.strip() in ["User", "User:"]:
+            break
+        idx = torch.cat((idx, idx_next), dim=1)
+        yield token_str, idx
+
 print("=" * 80)
-print(f"SUTRA-X v2.0 SAMPLING ENGINE (Device: {device})")
-print(f"Prompt: {prompt!r}")
+print(f"SUTRA-X v2.0 SAMPLING ENGINE (Device: {device} | Streaming: Active)")
 print("=" * 80)
 
 with torch.no_grad():
     with ctx:
         for k in range(num_samples):
-            print(f"\n--- SAMPLE {k+1} OF {num_samples} ---")
-            y = model.generate(x, max_new_tokens=max_new_tokens, temperature=temperature, top_k=top_k)
-            generated_text = decode(y[0].tolist())
-            print(generated_text)
-            print("-" * 50)
+            if num_samples > 1:
+                print(f"\n--- SAMPLE {k+1} OF {num_samples} ---")
+            
+            # Print the prompt once
+            sys.stdout.write(prompt)
+            sys.stdout.flush()
+
+            # Stream newly generated tokens one by one with live typewriter output
+            curr_x = x
+            for token_str, curr_x in generate_stream(model, curr_x, max_new_tokens, temperature=temperature, top_k=top_k):
+                sys.stdout.write(token_str)
+                sys.stdout.flush()
+
+            print("\n" + "-" * 50)
 
