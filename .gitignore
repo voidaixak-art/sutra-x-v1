@@ -9,3 +9,5 @@ __pycache__/
 *backup*.txt
 *backup*.npz
 *.zip
+out*/
+*.pt

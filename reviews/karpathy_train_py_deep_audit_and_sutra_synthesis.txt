@@ -1,0 +1,167 @@
+================================================================================
+KARPATHY'S nanoGPT/train.py DEEP CODE AUDIT & SUTRA-X SYNTHESIS BLUEPRINT
+================================================================================
+Founder & Sovereign Authority: Akash Gautam (Akash Ji)
+Lead AI Researcher: Antigravity (Advanced Agentic Systems)
+Date of Audit: October 31, 2026
+Audit Target: reference/nanoGPT/train.py (336 lines of pure PyTorch engineering)
+Objective: Exhaustive component-by-component analysis and adaptation blueprint
+           for SUTRA-X v2.0 sovereign training (sutra_x/train.py).
+================================================================================
+
+1. ARCHITECTURAL OVERVIEW OF KARPATHY'S nanoGPT/train.py
+--------------------------------------------------------------------------------
+Andrej Karpathy's train.py is widely regarded as one of the cleanest, most
+instructive PyTorch training scripts ever written. In just 336 lines, it achieves:
+  1. Multi-node / multi-GPU Distributed Data Parallel (DDP) support.
+  2. Pure CPU fallback for lightweight debug runs.
+  3. Mixed precision training (bfloat16 / float16 with GradScaler).
+  4. Memory-mapped streaming data loader (zero memory leaks, instant batches).
+  5. Chinchilla-optimal Cosine Learning Rate Schedule with Linear Warmup.
+  6. Gradient accumulation to simulate massive batch sizes on consumer hardware.
+  7. Parameter-group aware AdamW optimization (2D weight decay vs 1D no-decay).
+  8. Periodic evaluation, validation loss tracking, and clean checkpoint saving.
+
+
+================================================================================
+2. COMPONENT-BY-COMPONENT AUDIT OF Karpathy's train.py
+================================================================================
+
+[SECTION 1: HYPERPARAMETERS & CONFIGURATION] (Lines 32-80)
+--------------------------------------------------------------------------------
+Karpathy defines all hyperparameters at the global scope:
+  - I/O: out_dir = 'out', eval_interval = 2000, eval_iters = 200, always_save_checkpoint = True.
+  - Architecture: n_layer, n_head, n_embd, block_size, dropout, bias.
+  - Optimization: learning_rate = 6e-4, max_iters = 600000, weight_decay = 0.1,
+    beta1 = 0.9, beta2 = 0.95, grad_clip = 1.0.
+  - LR Schedule: warmup_iters = 2000, lr_decay_iters = 600000, min_lr = 6e-5.
+  - CLI Overrides: Reads configurator.py which executes string arguments like
+    --batch_size=32 --compile=False to dynamically override global variables.
+
+[SECTION 2: DISTRIBUTED & HARDWARE ENVIRONMENT DETECTION] (Lines 82-113)
+--------------------------------------------------------------------------------
+- Detects if running under torchrun via os.environ.get('RANK', -1).
+- If DDP: Initializes process group with NCCL, sets GPU device per local rank,
+  scales gradient accumulation steps by world size.
+- If Single Process / CPU: Sets master_process = True, seed_offset = 0.
+- Context Manager (ctx):
+  If device is CPU: ctx = nullcontext().
+  If device is CUDA: ctx = torch.amp.autocast(device_type='cuda', dtype=ptdtype).
+  This eliminates slow manual casting throughout the training loop.
+
+[SECTION 3: MEMORY-MAPPED HIGH-EFFICIENCY DATA LOADER] (Lines 114-131)
+--------------------------------------------------------------------------------
+Karpathy avoids PyTorch's DataLoader overhead by using numpy.memmap:
+  def get_batch(split):
+      data = np.memmap(os.path.join(data_dir, f'{split}.bin'), dtype=np.uint16, mode='r')
+      ix = torch.randint(len(data) - block_size, (batch_size,))
+      x = torch.stack([torch.from_numpy((data[i:i+block_size]).astype(np.int64)) for i in ix])
+      y = torch.stack([torch.from_numpy((data[i+1:i+1+block_size]).astype(np.int64)) for i in ix])
+      x, y = x.to(device), y.to(device)
+      return x, y
+Benefits:
+  - Re-instantiating np.memmap per call prevents Linux/Windows file descriptor memory leaks.
+  - 100% zero RAM memory bloat; reads directly from disk page cache.
+  - Exact target shift y = x[1:] for standard autoregressive causal language modeling.
+
+[SECTION 4: MODEL INSTANTIATION & CHECKPOINT RESUMPTION] (Lines 146-194)
+--------------------------------------------------------------------------------
+Three modes of initialization:
+  - init_from = 'scratch': Creates new GPTConfig and instantiates fresh model.
+  - init_from = 'resume': Loads ckpt.pt, restores model_args, instantiates model,
+    strips unwanted '_orig_mod.' prefixes (from torch.compile), loads state_dict,
+    and restores iter_num and best_val_loss.
+  - init_from = 'gpt2*': Loads official OpenAI GPT-2 weights (124M, 350M, etc.).
+
+[SECTION 5: OPTIMIZER & COMPILATION SETUP] (Lines 198-213)
+--------------------------------------------------------------------------------
+- optimizer = model.configure_optimizers(weight_decay, learning_rate, (beta1, beta2), device_type)
+  Calls Karpathy's 2D vs 1D parameter grouping inside model.py.
+- If resuming: optimizer.load_state_dict(checkpoint['optimizer']).
+- Optional torch.compile(model) on PyTorch 2.0+ for kernel fusion.
+- Optional DDP wrapper: model = DDP(model, device_ids=[ddp_local_rank]).
+
+[SECTION 6: EVALUATION LOOP] (Lines 214-229)
+--------------------------------------------------------------------------------
+  @torch.no_grad()
+  def estimate_loss():
+      model.eval()
+      for split in ['train', 'val']:
+          losses = torch.zeros(eval_iters)
+          for k in range(eval_iters):
+              X, Y = get_batch(split)
+              with ctx:
+                  logits, loss = model(X, Y)
+              losses[k] = loss.item()
+          out[split] = losses.mean()
+      model.train()
+      return out
+Averages loss over eval_iters random batches to produce a rock-solid, low-variance
+estimate of generalization error.
+
+[SECTION 7: COSINE LEARNING RATE SCHEDULE] (Lines 230-243)
+--------------------------------------------------------------------------------
+Follows Chinchilla / GPT-3 three-phase schedule:
+  1. Phase 1 (Linear Warmup): For it < warmup_iters, lr scales linearly from 0 to learning_rate.
+  2. Phase 2 (Cosine Decay): For warmup_iters <= it <= lr_decay_iters,
+     lr decays following a half-cosine wave down to min_lr.
+  3. Phase 3 (Post Decay): For it > lr_decay_iters, lr stays clamped at min_lr.
+Formula:
+  coeff = 0.5 * (1.0 + cos(pi * (it - warmup) / (decay - warmup)))
+  lr = min_lr + coeff * (learning_rate - min_lr)
+
+[SECTION 8: THE MASTER TRAINING LOOP] (Lines 249-334)
+--------------------------------------------------------------------------------
+For each training step:
+  1. Set learning rate for all parameter groups via get_lr(iter_num).
+  2. Check if iter_num % eval_interval == 0:
+     - Run estimate_loss().
+     - If val_loss < best_val_loss: save checkpoint to out_dir/ckpt.pt.
+  3. Gradient Accumulation Loop (micro_step in range(gradient_accumulation_steps)):
+     - Forward pass under ctx: logits, loss = model(X, Y)
+     - Scale loss: loss = loss / gradient_accumulation_steps
+     - Backward pass: scaler.scale(loss).backward()
+  4. Gradient Clipping: torch.nn.utils.clip_grad_norm_(model.parameters(), grad_clip).
+  5. Optimizer Step: scaler.step(optimizer); scaler.update().
+  6. Gradient Flush: optimizer.zero_grad(set_to_none=True) (faster than zero_grad()).
+  7. Logging: Print step, loss, step time in ms, and MFU (Model Flops Utilization).
+
+
+================================================================================
+3. SUTRA-X v2.0 TRANSLATION: HOW WE WILL BUILD sutra_x/train.py
+================================================================================
+
+We will adopt 100% of Karpathy's clean structure while adapting it to SUTRA-X's
+sovereign neuro-symbolic principles:
+
+1. WHAT WE KEEP 100% FAITHFUL TO KARPATHY:
+   - Identical clean CLI and config structure.
+   - Exact memory-mapped data loading (get_batch using numpy.memmap).
+   - Exact Chinchilla Cosine Learning Rate Schedule with linear warmup.
+   - Exact Karpathy 2D vs 1D parameter grouping in AdamW.
+   - Exact gradient clipping and gradient accumulation steps.
+   - Exact checkpoint structure (model state dict, optimizer state dict, iter_num).
+
+2. SUTRA-X SPECIALIZED ENHANCEMENTS:
+   A. Dual Loss & Cognitive State Logging:
+      In SUTRA-X, model(X, Y) computes the Unified Variational Free Energy:
+        Loss = L_CE + beta_kl * D_KL + gamma_nyaya * L_Badha
+      Our training loop will log:
+        - Total Free Energy Loss
+        - Task Cross-Entropy (L_CE)
+        - Active Inference Epistemic Surprise (D_KL)
+        - Navya-Nyaya Badha Contradiction Loss (L_Badha)
+   B. Autonomous Paninian Synaptogenesis Surgery:
+      During training, whenever iter_num % synaptogenesis_interval == 0:
+        synap_report = raw_model.trigger_synaptogenesis()
+        If triggered: prints "[SYNAPTOGENESIS] New Axiom Distilled & Synapses Rewired!"
+   C. Checkpoint State Preservation:
+      The checkpoint will save not only neural weights W, but also:
+        - checkpoint['Pi_v'] = raw_model.Pi_v
+        - checkpoint['C_Sigma'] = raw_model.C_Sigma
+      This preserves the learned symbolic axioms across resumes!
+   D. Auto-Dataset Preparation:
+      If data/sutra_master_corpus.txt exists but data/sutra/train.bin does not,
+      the script will automatically tokenize it with Tiktoken and create
+      train.bin and val.bin on the fly. Zero manual setup needed!
+
