@@ -59,3 +59,4 @@ print(f"Train binary:  {train_bin_path} ({len(train_tokens):,} tokens, {os.path.
 print(f"Val binary:    {val_bin_path} ({len(val_tokens):,} tokens, {os.path.getsize(val_bin_path)/1024:.1f} KB)")
 print(f"Meta details:  {meta_path}")
 print("="*60)
+
