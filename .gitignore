@@ -1,13 +1,28 @@
+# Python & Caches
 __pycache__/
 *.pyc
 *.pyo
 *.pyd
 .pytest_cache/
+
+# Large Model Weights & Checkpoints (Do not push 200MB+ to Git)
+*.pt
+*.npz
+*.bin
+out*/
+
+# Research Notes, Audits & Scratch Roadmaps (Internal Guidance)
+reference/
+reviews/
+scratch/
+.agents/
+
+# Archives & Temporary Files
+*.zip
+*.tar.gz
 *.json
 !knowledge/sutra_tokenizer.json
+
+# Keep core text data
 !data/*.txt
 *backup*.txt
-*backup*.npz
-*.zip
-out*/
-*.pt

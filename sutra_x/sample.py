@@ -106,6 +106,8 @@ enc = tiktoken.get_encoding("gpt2")
 encode = lambda s: enc.encode(s, allowed_special={"<|endoftext|>"})
 decode = lambda l: enc.decode(l)
 
+# Unescape literal \n from CLI arguments
+prompt = prompt.replace('\\n', '\n')
 start_ids = encode(prompt)
 x = torch.tensor(start_ids, dtype=torch.long, device=device)[None, ...]
 
