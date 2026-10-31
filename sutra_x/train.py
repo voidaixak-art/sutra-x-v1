@@ -58,14 +58,14 @@ always_save_checkpoint = True   # Always save best checkpoint
 init_from = 'scratch'           # 'scratch' or 'resume'
 
 # Data Settings
-dataset = 'sutra'
-batch_size = 4                  # Micro-batch size per optimization step
-block_size = 64                 # Context sequence length (tokens per sample)
-gradient_accumulation_steps = 1 # Accumulate gradients over micro-steps
+dataset = 'universe_v2'
+batch_size = 16                 # Micro-batch size per optimization step
+block_size = 128                # Context sequence length (128 tokens ~ 100 words)
+gradient_accumulation_steps = 4 # Accumulate gradients over micro-steps (effective batch = 64)
 
-# SUTRA-X Architecture Hyperparameters (Deep Scaled Brain)
-n_layer = 8                     # Number of cognitive layers (8 deep layers)
-n_embd = 256                    # Semantic coordinate dimension (256-dim)
+# SUTRA-X Architecture Hyperparameters (v2.1 Scaled Brain ~22.80M params)
+n_layer = 10                    # Number of cognitive layers (10 deep layers)
+n_embd = 288                    # Semantic coordinate dimension (288-dim)
 k_rec = 4                       # System-2 recursive Banach contraction cycles
 depth = 3                       # Ramanujan Continued-Fraction depth
 r_v = 16                        # Navya-Nyaya Avacchedaka delimiter rank

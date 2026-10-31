@@ -42,7 +42,7 @@ out_dir = 'out_sutra'
 init_from = 'resume'            # 'resume' from out_dir/ckpt.pt or 'scratch'
 prompt = "User: Who created you?\nSUTRA-X:"
 num_samples = 1                 # Number of generation samples to produce
-max_new_tokens = 16             # Max tokens generated per sample
+max_new_tokens = 64             # Max tokens generated per sample
 temperature = 0.8               # Sampling temperature (1.0 = standard, <1.0 = focused)
 top_k = 40                      # Retain only top_k most likely tokens
 seed = 1337
@@ -91,7 +91,7 @@ if init_from == 'resume' and os.path.exists(ckpt_path):
     print(f"[SUTRA-X INFERENCE] Checkpoint loaded (iter {checkpoint.get('iter_num', 0)}, best val loss {checkpoint.get('best_val_loss', 0.0):.4f})")
 else:
     print("[SUTRA-X INFERENCE] No checkpoint found or scratch mode requested. Using baseline model...")
-    sutra_conf = SutraConfig(n_layer=8, n_embd=256, block_size=64)
+    sutra_conf = SutraConfig()
     model = SutraModel(sutra_conf)
 
 model.eval()
