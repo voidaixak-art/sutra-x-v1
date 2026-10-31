@@ -119,7 +119,9 @@ def prepare_dataset_if_needed(data_dir: str, dataset_name: str = 'sutra'):
         return
 
     os.makedirs(data_dir, exist_ok=True)
-    if dataset_name == 'universe':
+    if dataset_name == 'universe_v2':
+        raw_corpus_path = os.path.join(ROOT_DIR, 'data', 'sutra_knowledge_universe_v2.txt')
+    elif dataset_name == 'universe':
         raw_corpus_path = os.path.join(ROOT_DIR, 'data', 'sutra_knowledge_universe.txt')
     else:
         raw_corpus_path = os.path.join(ROOT_DIR, 'data', 'sutra_master_corpus.txt')
