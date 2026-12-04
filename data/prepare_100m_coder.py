@@ -6,11 +6,10 @@ data/prepare_100m_coder.py
 Founder & Sovereign Authority: Akash Gautam (Akash Ji)
 AI Research: Antigravity (Advanced Agentic Systems)
 
-High-Density Dataset Recipe (Zero Generic Web Fluff for 100M Parameter Density):
+High-Density Dataset Recipe (Zero Generic Web Fluff, 100% Open/Ungated Parquet):
   1. 45% Step-by-Step Math & Derivations : HuggingFaceTB/finemath ('finemath-4plus')
-  2. 35% Clean Deduplicated Python Code  : codeparrot/codeparrot-clean (Parquet)
-  3. 10% Algorithmic Python Q&A Snippets : nampdn-ai/tiny-codes (Python slice)
-  4. 10% Textbook STEM & Reasoning       : HuggingFaceTB/smollm-corpus ('cosmopedia-v2')
+  2. 45% Clean Deduplicated Python Code  : codeparrot/codeparrot-clean (Parquet)
+  3. 10% Textbook STEM & Reasoning       : HuggingFaceTB/smollm-corpus ('cosmopedia-v2')
 
 Note: Replaced unmaterialized S3 'python-edu' blob_id pointers with direct
 open Parquet datasets so every streamed item contains verified text/code.
@@ -75,16 +74,14 @@ def prepare_corpus(
     eot_token = enc.encode("<|endoftext|>", allowed_special={"<|endoftext|>"})[0]
     rng = np.random.default_rng(seed)
 
-    print("[STREAMING] Connecting to verified Hugging Face Parquet streams...")
+    print("[STREAMING] Connecting to verified open Hugging Face Parquet streams...")
     ds_math = load_dataset("HuggingFaceTB/finemath", "finemath-4plus", split="train", streaming=True)
     ds_py = load_dataset("codeparrot/codeparrot-clean", split="train", streaming=True)
-    ds_tiny = load_dataset("nampdn-ai/tiny-codes", split="train", streaming=True)
     ds_cosmo = load_dataset("HuggingFaceTB/smollm-corpus", "cosmopedia-v2", split="train", streaming=True)
 
     streams = {
         "math": iter(ds_math),
         "python": iter(ds_py),
-        "tiny_py": iter(ds_tiny),
         "english": iter(ds_cosmo),
     }
     exhausted = {k: False for k in streams}
@@ -98,30 +95,21 @@ def prepare_corpus(
                 return ""
             code = (item.get("content") or "").strip()
             return code if len(code) >= 80 else ""
-        if source_key == "tiny_py":
-            lang = (item.get("programming_language") or "").strip().lower()
-            if lang != "python":
-                return ""
-            prompt = (item.get("prompt") or "").strip()
-            resp = (item.get("response") or "").strip()
-            return f"# Task:\n{prompt}\n\n# Solution:\n{resp}" if (prompt and resp) else ""
         if source_key == "english":
             return (item.get("text") or "").strip()
         return ""
 
     def pick_source() -> str:
-        # 45% FineMath-4plus, 35% CodeParrot Python, 10% Tiny-Codes Python, 10% Cosmopedia-v2
+        # 45% FineMath-4plus, 45% CodeParrot Python, 10% Cosmopedia-v2
         r = rng.random()
         if r < 0.45 and not exhausted["math"]:
             return "math"
-        if r < 0.80 and not exhausted["python"]:
+        if r < 0.90 and not exhausted["python"]:
             return "python"
-        if r < 0.90 and not exhausted["tiny_py"]:
-            return "tiny_py"
         if not exhausted["english"] and r >= 0.90:
             return "english"
         # Fallback to any remaining active high-density stream
-        for key in ("math", "python", "english", "tiny_py"):
+        for key in ("math", "python", "english"):
             if not exhausted[key]:
                 return key
         return ""
@@ -207,7 +195,7 @@ def prepare_corpus(
         'train_tokens': train_written,
         'val_tokens': val_written,
         'tokenizer': 'gpt2',
-        'composition': '45% FineMath-4plus, 35% CodeParrot-Clean Python, 10% Tiny-Codes Python, 10% Cosmopedia-v2',
+        'composition': '45% FineMath-4plus, 45% CodeParrot-Clean Python, 10% Cosmopedia-v2',
         'source_tokens': tok_counts,
     }
     with open(meta_path, 'wb') as f:
