@@ -13,8 +13,8 @@ from ast import literal_eval
 
 for arg in sys.argv[1:]:
     if '=' not in arg:
-        # Assume it is a configuration file path
-        if not arg.startswith('--'):
+        # Assume it is a configuration file path (ignore binary .pt checkpoint args)
+        if not arg.startswith('--') and not arg.endswith('.pt'):
             config_file = arg
             print(f"[CONFIGURATOR] Overriding configuration using file: {config_file}")
             with open(config_file, 'r', encoding='utf-8') as f:

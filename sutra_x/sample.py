@@ -17,6 +17,7 @@ Features:
 import os
 import sys
 import pickle
+from dataclasses import fields
 from contextlib import nullcontext
 
 # Windows UTF-8 console support
@@ -47,7 +48,10 @@ temperature = 0.8               # Sampling temperature (1.0 = standard, <1.0 = f
 top_k = 40                      # Retain only top_k most likely tokens
 seed = 1337
 device = 'cuda' if torch.cuda.is_available() else 'cpu'
-dtype = 'bfloat16' if torch.cuda.is_available() and torch.cuda.is_bf16_supported() else 'float32'
+if torch.cuda.is_available():
+    dtype = 'bfloat16' if torch.cuda.is_bf16_supported() else 'float16'
+else:
+    dtype = 'float32'
 
 # Dynamic CLI configurator override (Karpathy nanoGPT parity)
 configurator_path = os.path.join(ROOT_DIR, 'sutra_x', 'configurator.py')
@@ -70,12 +74,19 @@ ctx = nullcontext() if device_type == 'cpu' else torch.amp.autocast(device_type=
 # 3. Model Loading
 # -----------------------------------------------------------------------------
 
-ckpt_path = os.path.join(out_dir, 'ckpt.pt')
+# Checkpoint Path Detection (Positional arg, CLI flag, or out_dir)
+if len(sys.argv) > 1 and not sys.argv[1].startswith('--') and (sys.argv[1].endswith('.pt') or os.path.exists(sys.argv[1])):
+    ckpt_path = sys.argv[1]
+else:
+    ckpt_path = os.path.join(out_dir, 'ckpt.pt')
+    if not os.path.exists(ckpt_path) and os.path.exists(os.path.join(ROOT_DIR, 'ckpt.pt')):
+        ckpt_path = os.path.join(ROOT_DIR, 'ckpt.pt')
 
 if init_from == 'resume' and os.path.exists(ckpt_path):
     print(f"[SUTRA-X INFERENCE] Loading trained sovereign checkpoint from {ckpt_path}...")
     checkpoint = torch.load(ckpt_path, map_location=device)
-    model_args = checkpoint['model_args']
+    valid_fields = {f.name for f in fields(SutraConfig)}
+    model_args = {k: v for k, v in checkpoint['model_args'].items() if k in valid_fields}
     sutra_conf = SutraConfig(**model_args)
     model = SutraModel(sutra_conf)
     state_dict = checkpoint['model']

@@ -38,10 +38,12 @@ class SutraConfig:
     n_embd: int = 288               # Semantic coordinate dimension d (288-dim)
     n_layer: int = 10               # Depth of cognitive stack (L = 10 layers)
     n_head: int = 8                 # Kept for nanoGPT drop-in compatibility
+    n_mem_heads: int = 1            # Block-diagonal heads for S_t (1 = dense O(d^3), >1 = O(H * d_h^3))
     vocab_size: int = 50257         # Standard Tiktoken GPT-2 vocabulary
     block_size: int = 64            # Sequence context horizon (64 tokens)
     dropout: float = 0.0            # Regularization dropout probability
     bias: bool = True               # Trainable bias in linear projections
+    use_checkpoint: bool = False    # Gradient checkpointing per SutraBlock to save VRAM during training
 
     # Module 1: Pratibha Liquid Continuous ODE Flow
     dt: float = 0.05                # Integration time-step
@@ -103,6 +105,10 @@ class SutraBlock(nn.Module):
         self.config = config
         self.layer_idx = layer_idx
         self.dim = config.n_embd
+        self.n_mem_heads = getattr(config, "n_mem_heads", 1)
+        if self.dim % self.n_mem_heads != 0:
+            raise ValueError(f"n_embd ({self.dim}) must be divisible by n_mem_heads ({self.n_mem_heads})")
+        self.head_dim = self.dim // self.n_mem_heads
         self.dt = config.dt
         self.tau_base = config.tau_base
         self.k_rec = config.k_rec
@@ -133,12 +139,23 @@ class SutraBlock(nn.Module):
         # 4. Master Output Linear Projection
         self.W_out = nn.Linear(self.dim, self.dim, bias=config.bias)
 
+        # Non-persistent identity matrix per memory head (avoids per-token torch.eye allocation)
+        self.register_buffer("I_head", torch.eye(self.head_dim), persistent=False)
+
     @staticmethod
     def _safe_frobenius_norm(M: torch.Tensor) -> torch.Tensor:
-        """Computes scale-normalized Frobenius norm preventing float overflow."""
-        scale = torch.clamp(torch.max(torch.abs(M)), min=1.0)
-        M_scaled = M / scale
-        return scale * torch.sqrt(torch.sum(M_scaled ** 2, dim=(-2, -1), keepdim=True) + 1e-6)
+        """Computes per-matrix scale-normalized Frobenius norm preventing float16/32 overflow."""
+        M_f = M.float()
+        scale = torch.clamp(M_f.abs().amax(dim=(-2, -1), keepdim=True), min=1.0)
+        M_scaled = M_f / scale
+        norm_f = scale * torch.sqrt(torch.sum(M_scaled ** 2, dim=(-2, -1), keepdim=True) + 1e-6)
+        return norm_f.to(M.dtype)
+
+    def _mem_matvec(self, S: torch.Tensor, v: torch.Tensor) -> torch.Tensor:
+        """Applies block-diagonal memory S (B*H, d_h, d_h) to coordinate vector v (B, D)."""
+        B = v.size(0)
+        v_heads = v.reshape(B * self.n_mem_heads, self.head_dim, 1)
+        return torch.bmm(S, v_heads).reshape(B, self.dim)
 
     def _pade_resolvent(self, M: torch.Tensor) -> torch.Tensor:
         """
@@ -147,14 +164,12 @@ class SutraBlock(nn.Module):
         """
         norm_M = self._safe_frobenius_norm(M)
         M_hat = M / (norm_M + 1.0)
-        B = M.size(0)
-        I = torch.eye(self.dim, dtype=M.dtype, device=M.device).unsqueeze(0).expand(B, -1, -1)
+        I = self.I_head.to(dtype=M.dtype).unsqueeze(0)
         return I - M_hat + torch.bmm(M_hat, M_hat)
 
-    @staticmethod
-    def _madhava_wave(S: torch.Tensor) -> torch.Tensor:
+    def _madhava_wave(self, S: torch.Tensor) -> torch.Tensor:
         """Madhava odd-power harmonic series expansion: Phi(S) = S - (1/6) S^3 + (1/120) S^5."""
-        scale = torch.clamp(torch.norm(S, dim=(-2, -1), keepdim=True), min=1.0)
+        scale = torch.clamp(self._safe_frobenius_norm(S), min=1.0)
         S_norm = S / scale
         S2 = torch.bmm(S_norm, S_norm)
         S3 = torch.bmm(S2, S_norm)
@@ -167,18 +182,29 @@ class SutraBlock(nn.Module):
         x: torch.Tensor,
         state: Dict[str, Any],
         Pi_v: torch.Tensor,
-        C_Sigma: torch.Tensor
+        C_Sigma: torch.Tensor,
+        pi_c_pi: Optional[torch.Tensor] = None,
+        c_norm: Optional[torch.Tensor] = None,
     ) -> Tuple[torch.Tensor, Dict[str, Any], Dict[str, torch.Tensor]]:
         """
         Rolls out the SUTRA-X cognitive block over sequence x of shape (B, T, D).
         """
         B, T, D = x.size()
+        H = self.n_mem_heads
+        d_h = self.head_dim
+        BH = B * H
+
         h_t = state["h"]
-        S_hist = state["S_history"]
+        # Normalize history tensors to (B*H, d_h, d_h) while accepting (B, D, D) or (B, H, d_h, d_h)
+        S_hist = [s.reshape(BH, d_h, d_h) for s in state["S_history"]]
         S_t = S_hist[0]
 
         # Pre-Layer RMSNorm condition incoming coordinates
         x_norm = self.ln(x)
+
+        # Precompute time-independent input projections once over (B, T, D) instead of inside the loop
+        x_in_all = self.W_in(x_norm)
+        inv_tau_all = 1.0 / (F.softplus(self.W_tau(x_norm)) + self.tau_base + 1e-4)
 
         h_star_list = []
         u_holo_list = []
@@ -186,12 +212,10 @@ class SutraBlock(nn.Module):
 
         # Recurrent temporal step: Pratibha Continuous ODE & Ramanujan Memory
         for t in range(T):
-            x_t = x_norm[:, t, :]
-
             # 1. Pratibha Liquid ODE Continuous Flow (Semi-Implicit Euler)
-            g_t = torch.tanh(self.W_in(x_t) + self.W_rec(h_t))
-            tau_t = F.softplus(self.W_tau(x_t)) + self.tau_base + 1e-4
-            denom = 1.0 + self.dt * (1.0 / tau_t + torch.abs(g_t))
+            g_t = torch.tanh(x_in_all[:, t, :] + self.W_rec(h_t))
+            inv_tau_t = inv_tau_all[:, t, :]
+            denom = 1.0 + self.dt * (inv_tau_t + torch.abs(g_t))
             numer = h_t + self.dt * (g_t * self.A_syn)
             h_t = numer / denom
 
@@ -199,7 +223,7 @@ class SutraBlock(nn.Module):
             h_k = h_t
             for _ in range(self.k_rec):
                 q_k = self.W_Q(h_k)
-                mu_p_k = torch.bmm(S_t, q_k.unsqueeze(-1)).squeeze(-1)
+                mu_p_k = self._mem_matvec(S_t, q_k)
                 mu_q_k = self.W_mu_q(h_k)
                 h_k = h_k - self.gamma_rec * (mu_q_k - mu_p_k)
             h_star = h_k
@@ -212,24 +236,30 @@ class SutraBlock(nn.Module):
             k_list.append(k_t)
             v_list.append(v_t)
 
-            # 3. Madhava-Ramanujan O(1) Continued-Fraction Memory Update
-            U_t = torch.bmm(k_t.unsqueeze(-1), v_t.unsqueeze(1)) / math.sqrt(self.dim)
+            # 3. Madhava-Ramanujan O(1) Continued-Fraction Memory Update (block-diagonal across H heads)
+            k_h = k_t.reshape(BH, d_h, 1)
+            v_h = v_t.reshape(BH, 1, d_h)
+            U_t = torch.bmm(k_h, v_h) / math.sqrt(d_h)
             alpha = F.softplus(self.W_gates(h_star))
+            if H > 1:
+                alpha_h = alpha.unsqueeze(1).expand(B, H, self.config.depth).reshape(BH, self.config.depth)
+            else:
+                alpha_h = alpha
 
-            G = torch.eye(self.dim, dtype=x.dtype, device=x.device).unsqueeze(0).expand(B, -1, -1)
+            G = self.I_head.to(dtype=U_t.dtype).unsqueeze(0).expand(BH, -1, -1)
             for d_idx in reversed(range(self.config.depth)):
-                gate_d = alpha[:, d_idx:d_idx+1].unsqueeze(-1)
+                gate_d = alpha_h[:, d_idx:d_idx+1].unsqueeze(-1)
                 G = self._pade_resolvent(gate_d * torch.bmm(S_hist[d_idx], G))
 
             S_raw = self.gamma_mem * S_t + torch.bmm(U_t, G)
             norm_S = self._safe_frobenius_norm(S_raw)
-            div = torch.clamp(norm_S / math.sqrt(self.dim), min=1.0)
+            div = torch.clamp(norm_S / math.sqrt(d_h), min=1.0)
             S_t = S_raw / div
             S_hist = [S_t] + S_hist[:-1]
 
             # Madhava 5th-Order Harmonic Readout: u_holo = Phi(S_t) @ q_t
             Phi_S = self._madhava_wave(S_t)
-            u_holo = torch.bmm(Phi_S, q_t.unsqueeze(-1)).squeeze(-1)
+            u_holo = self._mem_matvec(Phi_S, q_t)
             u_holo_list.append(u_holo)
 
         H_star = torch.stack(h_star_list, dim=1)   # (B, T, D)
@@ -239,45 +269,52 @@ class SutraBlock(nn.Module):
         V = torch.stack(v_list, dim=1)             # (B, T, D)
 
         # 4. Master Equation 1: Sequence-Wide Navya-Nyaya Badha Attention
-        Q_delim = torch.matmul(Q, Pi_v)            # (B, T, D)
-        K_delim = torch.matmul(K, Pi_v)            # (B, T, D)
-        K_sigma = torch.matmul(K_delim, C_Sigma.T) # (B, T, D)
+        # Associative equivalence: (Q @ Pi_v) @ (K @ Pi_v @ C_Sigma.T).T == (Q @ (Pi_v @ C_Sigma @ Pi_v.T)) @ K.T
+        if pi_c_pi is None or c_norm is None:
+            Pi_f = Pi_v.float()
+            C_f = C_Sigma.float()
+            pi_c_pi_f = torch.matmul(torch.matmul(Pi_f, C_f), Pi_f.T)
+            c_norm_f = torch.sqrt(torch.sum(C_f ** 2) + 1e-6)
+        else:
+            pi_c_pi_f = pi_c_pi.float()
+            c_norm_f = c_norm.float()
 
-        # Bilinear Consistency Scores: V_score(t, j) = <q_t Pi_v, C_Sigma k_j Pi_v> / sqrt(d)
-        V_score = torch.bmm(Q_delim, K_sigma.transpose(1, 2)) / math.sqrt(self.dim) # (B, T, T)
+        # Execute Badha scoring and softmax in float32 to eliminate float16 underflow/overflow
+        Q_f = Q.float()
+        K_f = K.float()
+        V_score = torch.bmm(torch.matmul(Q_f, pi_c_pi_f), K_f.transpose(1, 2)) / math.sqrt(self.dim)  # (B, T, T)
 
-        # Causal triangular mask & Badha logical contradiction suppression
-        causal_mask = torch.triu(torch.full((T, T), -1e9, device=x.device), diagonal=1)
-        badha_mask = torch.where(V_score < 0.0, torch.full_like(V_score, -1e9), torch.zeros_like(V_score))
-        total_mask = causal_mask.unsqueeze(0) + badha_mask
+        causal_invalid = torch.triu(torch.ones((T, T), dtype=torch.bool, device=x.device), diagonal=1)
+        valid_mask = ~(causal_invalid.unsqueeze(0) | (V_score < 0.0))
 
-        raw_scores = torch.bmm(Q, K.transpose(1, 2)) / math.sqrt(self.dim)
-        masked_scores = raw_scores + total_mask
+        raw_scores = torch.bmm(Q_f, K_f.transpose(1, 2)) / math.sqrt(self.dim)
+        masked_scores = raw_scores.masked_fill(~valid_mask, -1e9)
 
-        # Numerically Safe Softmax: zero NaNs even if all historical tokens violate Badha
-        max_scores = torch.max(masked_scores, dim=-1, keepdim=True).values
-        safe_mask = max_scores > -1e8
-        exp_scores = torch.exp(masked_scores - torch.clamp(max_scores, min=-1e4))
-        sum_exp = torch.sum(exp_scores * (total_mask > -1e8).float(), dim=-1, keepdim=True) + 1e-9
-        attn_weights = (exp_scores * (total_mask > -1e8).float()) / sum_exp
-        attn_weights = torch.where(safe_mask, attn_weights, torch.zeros_like(attn_weights))
+        max_scores = masked_scores.max(dim=-1, keepdim=True).values
+        has_valid = valid_mask.any(dim=-1, keepdim=True)
+        exp_scores = torch.exp(masked_scores - torch.clamp(max_scores, min=-1e4)) * valid_mask.float()
+        sum_exp = torch.sum(exp_scores, dim=-1, keepdim=True).clamp(min=1e-9)
+        attn_weights = torch.where(has_valid, exp_scores / sum_exp, torch.zeros_like(exp_scores))
 
-        u_attn = torch.bmm(attn_weights, V)        # (B, T, D)
+        u_attn = torch.bmm(attn_weights.to(V.dtype), V)  # (B, T, D)
 
         # 5. Master Equation 1: Unified Triadic Energy-Balanced Fusion
         u_raw = (H_star + U_holo + u_attn) / math.sqrt(3.0)
-        C_norm = torch.sqrt(torch.sum(C_Sigma ** 2) + 1e-6)
-        Pi_C_Pi = torch.matmul(torch.matmul(Pi_v, C_Sigma), Pi_v.T)
-        u_proj = u_raw + self.eta_proj * torch.matmul(u_raw, Pi_C_Pi.T) / (C_norm + 1e-6)
+        proj_op = (pi_c_pi_f.T / (c_norm_f + 1e-6)).to(u_raw.dtype)
+        u_proj = u_raw + self.eta_proj * torch.matmul(u_raw, proj_op)
 
         # Master Output with Continuous Depth Flow: y = x + W_out(u_proj)
         delta_y = self.W_out(u_proj)
         y = x + delta_y
 
-        next_state = {"h": h_t, "S_history": S_hist}
+        state_shape = (B, D, D) if H == 1 else (B, H, d_h, d_h)
+        S_hist_out = [s.reshape(*state_shape) for s in S_hist]
+        next_state = {"h": h_t, "S_history": S_hist_out}
+        mu_p_final = self._mem_matvec(S_t, q_t)
         info = {
             "h_final": h_star,
-            "S_final": S_t,
+            "S_final": S_hist_out[0],
+            "mu_p_final": mu_p_final,
             "q_final": q_t,
             "u_holo_final": u_holo,
             "V_score": V_score,
@@ -337,16 +374,36 @@ class SutraModel(nn.Module):
 
     def init_state(self, batch_size: int, device: torch.device) -> List[Dict[str, Any]]:
         """Initializes zero states across all cognitive layers."""
+        n_heads = getattr(self.config, "n_mem_heads", 1)
+        head_dim = self.dim // n_heads
+        state_dtype = self.wte.weight.dtype
+        s_shape = (batch_size, self.dim, self.dim) if n_heads == 1 else (batch_size, n_heads, head_dim, head_dim)
         return [
             {
-                "h": torch.zeros(batch_size, self.dim, device=device),
+                "h": torch.zeros(batch_size, self.dim, dtype=state_dtype, device=device),
                 "S_history": [
-                    torch.zeros(batch_size, self.dim, self.dim, device=device)
+                    torch.zeros(*s_shape, dtype=state_dtype, device=device)
                     for _ in range(self.config.depth)
                 ]
             }
             for _ in range(self.config.n_layer)
         ]
+
+    @staticmethod
+    def _checkpoint_block_forward(
+        block: SutraBlock,
+        x: torch.Tensor,
+        h_init: torch.Tensor,
+        Pi_v: torch.Tensor,
+        C_Sigma: torch.Tensor,
+        pi_c_pi: torch.Tensor,
+        c_norm: torch.Tensor,
+        *s_hist: torch.Tensor,
+    ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Tensor-only wrapper enabling safe PyTorch gradient checkpointing on SutraBlock."""
+        st = {"h": h_init, "S_history": list(s_hist)}
+        y, _, info = block(x, st, Pi_v, C_Sigma, pi_c_pi=pi_c_pi, c_norm=c_norm)
+        return y, info["h_final"], info["mu_p_final"], info["q_final"], info["u_holo_final"], info["V_score"]
 
     def get_num_params(self) -> int:
         """Returns total parameter count of the model."""
@@ -365,36 +422,63 @@ class SutraModel(nn.Module):
         B, T = idx.size()
         states = self.init_state(B, device)
 
+        # Precompute invariant Navya-Nyaya bilinear operators once across all layers
+        Pi_f = self.Pi_v.float()
+        C_f = self.C_Sigma.float()
+        pi_c_pi = torch.matmul(torch.matmul(Pi_f, C_f), Pi_f.T)
+        c_norm = torch.sqrt(torch.sum(C_f ** 2) + 1e-6)
+
         # Coordinate embedding (Zero positional wpe!)
         x = self.drop(self.wte(idx))  # (B, T, D)
+
+        use_ckpt = bool(getattr(self.config, "use_checkpoint", False)) and self.training and torch.is_grad_enabled()
 
         # Rollout through SUTRA-X cognitive layers
         info = None
         for l_idx, block in enumerate(self.h):
-            x, next_st, info = block(x, states[l_idx], self.Pi_v, self.C_Sigma)
-            states[l_idx] = next_st
+            if use_ckpt:
+                y, h_fin, mu_p_fin, q_fin, u_holo_fin, v_score = torch.utils.checkpoint.checkpoint(
+                    self._checkpoint_block_forward,
+                    block,
+                    x,
+                    states[l_idx]["h"],
+                    self.Pi_v,
+                    self.C_Sigma,
+                    pi_c_pi,
+                    c_norm,
+                    *states[l_idx]["S_history"],
+                    use_reentrant=False,
+                )
+                x = y
+                if l_idx == len(self.h) - 1:
+                    info = {
+                        "h_final": h_fin,
+                        "mu_p_final": mu_p_fin,
+                        "q_final": q_fin,
+                        "u_holo_final": u_holo_fin,
+                        "V_score": v_score,
+                    }
+            else:
+                x, next_st, info = block(x, states[l_idx], self.Pi_v, self.C_Sigma, pi_c_pi=pi_c_pi, c_norm=c_norm)
+                states[l_idx] = next_st
 
         # Final RMSNorm scale-stabilization
         x = self.ln_f(x)
 
         if targets is not None:
-            # Full sequence forward for loss calculation
-            logits = self.lm_head(x)  # (B, T, V)
-            logits.clamp_(min=-1e4, max=1e4)
+            # Full sequence forward for loss calculation (compute loss in float32 for FP16 stability)
+            logits_raw = self.lm_head(x)  # (B, T, V)
+            logits = torch.clamp(logits_raw.float(), min=-1e4, max=1e4)
             loss_ce = F.cross_entropy(logits.view(-1, logits.size(-1)), targets.view(-1))
 
             # Master Equation 3: Exact Gaussian Active Inference Free Energy
             final_block = self.h[-1]
             h_final = info["h_final"]
-            S_final = info["S_final"]
-            q_final = info["q_final"]
-            u_holo_final = info["u_holo_final"]
+            mu_p = info["mu_p_final"].float()
+            mu_q = final_block.W_mu_q(h_final).float()
 
-            mu_p = torch.bmm(S_final, q_final.unsqueeze(-1)).squeeze(-1)
-            mu_q = final_block.W_mu_q(h_final)
-
-            sigma_q_sq = F.softplus(final_block.W_sigma_q(h_final)) + 1e-4
-            sigma_p_sq = F.softplus(final_block.W_sigma_p(u_holo_final)) + 1e-4
+            sigma_q_sq = F.softplus(final_block.W_sigma_q(h_final).float()) + 1e-4
+            sigma_p_sq = F.softplus(final_block.W_sigma_p(info["u_holo_final"]).float()) + 1e-4
 
             # Closed-Form Gaussian D_KL Divergence (strictly bounded and non-negative)
             sigma_q_safe = torch.clamp(sigma_q_sq, min=1e-4, max=1e6)
@@ -406,16 +490,16 @@ class SutraModel(nn.Module):
             d_kl = torch.clamp(d_kl, min=0.0, max=1e4)
 
             # Master Equation 3: Badha Contradiction Loss (clamped against shock)
-            V_score = info["V_score"]
+            V_score = info["V_score"].float()
             loss_badha = torch.clamp(torch.mean(F.relu(-V_score)), min=0.0, max=1e4)
 
             # Total Unified Variational Free Energy:
             loss = loss_ce + self.config.beta_kl * d_kl + self.config.gamma_nyaya * loss_badha
 
-            # Record state for autonomous synaptogenesis
+            # Record state for autonomous synaptogenesis in float32
             self.last_surprise = d_kl.item()
-            self.last_h_final = h_final.detach()
-            self.last_mu_diff = (mu_q - mu_p).detach()
+            self.last_h_final = h_final.detach().float()
+            self.last_mu_diff = (mu_q - mu_p).detach().float()
         else:
             # Inference-time optimization: only forward the lm_head on the very last token
             logits = self.lm_head(x[:, [-1], :])
@@ -442,17 +526,18 @@ class SutraModel(nn.Module):
         if not should_trigger or self.last_mu_diff is None or self.last_h_final is None:
             return {"triggered": False, "surprise": self.last_surprise}
 
-        # 1. Abductive Sutra Induction (Rank-1 Operator)
-        delta = self.last_mu_diff.mean(dim=0, keepdim=True)  # (1, d)
-        h_avg = self.last_h_final.mean(dim=0, keepdim=True)  # (1, d)
+        # 1. Abductive Sutra Induction (Rank-1 Operator in float32 for SVD & AMP safety)
+        delta = self.last_mu_diff.float().mean(dim=0, keepdim=True)  # (1, d)
+        h_avg = self.last_h_final.float().mean(dim=0, keepdim=True)  # (1, d)
         norm_factor = (torch.norm(delta) * torch.norm(h_avg)).clamp(min=1e-6)
         R_cand = torch.matmul(delta.T, h_avg) / norm_factor   # (d, d)
 
         # 2. Navya-Nyaya Badha Orthogonalization
-        omega = torch.trace(torch.matmul(R_cand.T, self.C_Sigma))
+        C_f = self.C_Sigma.float()
+        omega = torch.trace(torch.matmul(R_cand.T, C_f))
         if omega < 0:
-            c_norm_sq = torch.sum(self.C_Sigma ** 2).clamp(min=1e-6)
-            R_cand = R_cand - (omega / c_norm_sq) * self.C_Sigma
+            c_norm_sq = torch.sum(C_f ** 2).clamp(min=1e-6)
+            R_cand = R_cand - (omega / c_norm_sq) * C_f
 
         # 3. Paninian SVD Basis Distillation
         U, S, Vh = torch.linalg.svd(R_cand)
@@ -460,15 +545,17 @@ class SutraModel(nn.Module):
             R_star = torch.outer(U[:, 0], Vh[0, :])
 
             # 4. Live Synaptogenesis Injection
-            Pi = self.Pi_v
-            Delta_W = beta * torch.matmul(torch.matmul(Pi, R_star), Pi.T)
+            Pi_f = self.Pi_v.float()
+            projected_update = torch.matmul(torch.matmul(Pi_f, R_star), Pi_f.T)
+            Delta_W = beta * projected_update
 
             for block in self.h:
-                block.W_Q.weight.add_(Delta_W)
-                block.W_V.weight.add_(Delta_W)
+                w_update = Delta_W.to(block.W_Q.weight.dtype)
+                block.W_Q.weight.add_(w_update)
+                block.W_V.weight.add_(w_update)
 
             # Update Axiom Bank Coherence
-            self.C_Sigma.add_(0.05 * torch.matmul(torch.matmul(Pi, R_star), Pi.T))
+            self.C_Sigma.add_((0.05 * projected_update).to(self.C_Sigma.dtype))
 
             return {
                 "triggered": True,
@@ -497,7 +584,10 @@ class SutraModel(nn.Module):
             {'params': decay_params, 'weight_decay': weight_decay},
             {'params': nodecay_params, 'weight_decay': 0.0}
         ]
-        return torch.optim.AdamW(optim_groups, lr=learning_rate, betas=betas)
+        fused_available = 'fused' in inspect.signature(torch.optim.AdamW).parameters
+        use_fused = fused_available and device_type == 'cuda'
+        extra_args = {'fused': True} if use_fused else {}
+        return torch.optim.AdamW(optim_groups, lr=learning_rate, betas=betas, **extra_args)
 
     @torch.no_grad()
     def generate(

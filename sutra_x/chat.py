@@ -16,6 +16,7 @@ Features:
 
 import os
 import sys
+from dataclasses import fields
 import torch
 import tiktoken
 from contextlib import nullcontext
@@ -37,14 +38,24 @@ from sutra_x.model import SutraConfig, SutraModel
 # -----------------------------------------------------------------------------
 
 device = 'cuda' if torch.cuda.is_available() else 'cpu'
-dtype = 'bfloat16' if torch.cuda.is_available() and torch.cuda.is_bf16_supported() else 'float32'
+if torch.cuda.is_available():
+    dtype = 'bfloat16' if torch.cuda.is_bf16_supported() else 'float16'
+else:
+    dtype = 'float32'
 ptdtype = {'float32': torch.float32, 'bfloat16': torch.bfloat16, 'float16': torch.float16}[dtype]
 ctx = nullcontext() if device == 'cpu' else torch.amp.autocast(device_type=device, dtype=ptdtype)
 
-ckpt_path = os.path.join(ROOT_DIR, 'ckpt.pt')
-if not os.path.exists(ckpt_path):
-    # Fallback to out_universe or current directory
-    ckpt_path = 'ckpt.pt'
+# Dynamic CLI Checkpoint Path Support
+if len(sys.argv) > 1 and not sys.argv[1].startswith('--'):
+    ckpt_path = sys.argv[1]
+elif len(sys.argv) > 1 and sys.argv[1].startswith('--ckpt='):
+    ckpt_path = sys.argv[1].split('=', 1)[1]
+else:
+    ckpt_path = os.path.join(ROOT_DIR, 'ckpt.pt')
+    if not os.path.exists(ckpt_path):
+        ckpt_path = os.path.join(ROOT_DIR, 'out_sutra_100m', 'ckpt.pt')
+    if not os.path.exists(ckpt_path):
+        ckpt_path = 'ckpt.pt'
 
 print("=" * 70)
 print("       SUTRA-X v2.0 SOVEREIGN COGNITIVE ENGINE")
@@ -53,7 +64,8 @@ print(f"[LOADING] Initializing model into memory on {device.upper()}...")
 
 if os.path.exists(ckpt_path):
     checkpoint = torch.load(ckpt_path, map_location=device)
-    model_args = checkpoint['model_args']
+    valid_fields = {f.name for f in fields(SutraConfig)}
+    model_args = {k: v for k, v in checkpoint['model_args'].items() if k in valid_fields}
     sutra_conf = SutraConfig(**model_args)
     model = SutraModel(sutra_conf)
     state_dict = checkpoint['model']
