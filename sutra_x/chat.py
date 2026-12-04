@@ -39,7 +39,8 @@ from sutra_x.model import SutraConfig, SutraModel
 
 device = 'cuda' if torch.cuda.is_available() else 'cpu'
 if torch.cuda.is_available():
-    dtype = 'bfloat16' if torch.cuda.is_bf16_supported() else 'float16'
+    major_cap, _ = torch.cuda.get_device_capability(0)
+    dtype = 'bfloat16' if (major_cap >= 8 and torch.cuda.is_bf16_supported()) else 'float16'
 else:
     dtype = 'float32'
 ptdtype = {'float32': torch.float32, 'bfloat16': torch.bfloat16, 'float16': torch.float16}[dtype]

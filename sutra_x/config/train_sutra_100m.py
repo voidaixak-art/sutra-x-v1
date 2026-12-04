@@ -23,7 +23,7 @@ else:
     out_dir = 'out_sutra_100m'
 
 eval_interval = 250             # Evaluate validation loss every 250 steps
-eval_iters = 20                 # 20 batches for robust statistical validation loss
+eval_iters = 5                  # 5 batches (~20-40k tokens) for fast validation on T4
 log_interval = 25               # Console logging every 25 steps
 always_save_checkpoint = True   # Retain best checkpoint based on validation loss
 init_from = 'scratch'           # 'scratch' or 'resume'

@@ -141,15 +141,17 @@ class SutraBlock(nn.Module):
 
         # Non-persistent identity matrix per memory head (avoids per-token torch.eye allocation)
         self.register_buffer("I_head", torch.eye(self.head_dim), persistent=False)
+        self._step_fn = self._step_core
+
+    def compile_step(self):
+        """Compiles the per-token cognitive cell to fuse ~100 eager ops into Triton kernels."""
+        self._step_fn = torch.compile(self._step_core)
 
     @staticmethod
     def _safe_frobenius_norm(M: torch.Tensor) -> torch.Tensor:
-        """Computes per-matrix scale-normalized Frobenius norm preventing float16/32 overflow."""
+        """Computes Frobenius norm in float32 preventing float16 underflow/overflow."""
         M_f = M.float()
-        scale = torch.clamp(M_f.abs().amax(dim=(-2, -1), keepdim=True), min=1.0)
-        M_scaled = M_f / scale
-        norm_f = scale * torch.sqrt(torch.sum(M_scaled ** 2, dim=(-2, -1), keepdim=True) + 1e-6)
-        return norm_f.to(M.dtype)
+        return torch.sqrt(torch.sum(M_f * M_f, dim=(-2, -1), keepdim=True) + 1e-6)
 
     def _mem_matvec(self, S: torch.Tensor, v: torch.Tensor) -> torch.Tensor:
         """Applies block-diagonal memory S (B*H, d_h, d_h) to coordinate vector v (B, D)."""
@@ -163,19 +165,77 @@ class SutraBlock(nn.Module):
         Guarantees spectral radius rho(M_hat) < 1 strictly for any real matrix.
         """
         norm_M = self._safe_frobenius_norm(M)
-        M_hat = M / (norm_M + 1.0)
+        M_hat = (M.float() / (norm_M + 1.0)).to(M.dtype)
         I = self.I_head.to(dtype=M.dtype).unsqueeze(0)
         return I - M_hat + torch.bmm(M_hat, M_hat)
 
     def _madhava_wave(self, S: torch.Tensor) -> torch.Tensor:
         """Madhava odd-power harmonic series expansion: Phi(S) = S - (1/6) S^3 + (1/120) S^5."""
         scale = torch.clamp(self._safe_frobenius_norm(S), min=1.0)
-        S_norm = S / scale
+        S_norm = (S.float() / scale).to(S.dtype)
         S2 = torch.bmm(S_norm, S_norm)
         S3 = torch.bmm(S2, S_norm)
         S5 = torch.bmm(S3, S2)
         wave = S_norm - (1.0 / 6.0) * S3 + (1.0 / 120.0) * S5
-        return wave * scale
+        return (wave.float() * scale).to(S.dtype)
+
+    def _step_core(
+        self,
+        x_in_t: torch.Tensor,
+        inv_tau_t: torch.Tensor,
+        h_t: torch.Tensor,
+        S_hist: List[torch.Tensor],
+        B: int,
+    ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Single continuous-time recurrent cognitive step (target for torch.compile fusion)."""
+        H = self.n_mem_heads
+        d_h = self.head_dim
+        BH = B * H
+        S_t = S_hist[0]
+
+        # 1. Pratibha Liquid ODE Continuous Flow (Semi-Implicit Euler)
+        g_t = torch.tanh(x_in_t + self.W_rec(h_t))
+        denom = 1.0 + self.dt * (inv_tau_t + torch.abs(g_t))
+        numer = h_t + self.dt * (g_t * self.A_syn)
+        h_t = numer / denom
+
+        # 2. System-2 Contracting Predictive Attractor (Banach Contraction)
+        h_k = h_t
+        for _ in range(self.k_rec):
+            q_k = self.W_Q(h_k)
+            mu_p_k = self._mem_matvec(S_t, q_k)
+            mu_q_k = self.W_mu_q(h_k)
+            h_k = h_k - self.gamma_rec * (mu_q_k - mu_p_k)
+        h_star = h_k
+
+        q_t = self.W_Q(h_star)
+        k_t = self.W_K(h_star)
+        v_t = self.W_V(h_star)
+
+        # 3. Madhava-Ramanujan O(1) Continued-Fraction Memory Update (block-diagonal across H heads)
+        k_h = k_t.reshape(BH, d_h, 1)
+        v_h = v_t.reshape(BH, 1, d_h)
+        U_t = torch.bmm(k_h, v_h) / math.sqrt(d_h)
+        alpha = F.softplus(self.W_gates(h_star))
+        if H > 1:
+            alpha_h = alpha.unsqueeze(1).expand(B, H, self.config.depth).reshape(BH, self.config.depth)
+        else:
+            alpha_h = alpha
+
+        G = self.I_head.to(dtype=U_t.dtype).unsqueeze(0).expand(BH, -1, -1)
+        for d_idx in reversed(range(self.config.depth)):
+            gate_d = alpha_h[:, d_idx:d_idx+1].unsqueeze(-1)
+            G = self._pade_resolvent(gate_d * torch.bmm(S_hist[d_idx], G))
+
+        S_raw = self.gamma_mem * S_t + torch.bmm(U_t, G)
+        norm_S = self._safe_frobenius_norm(S_raw)
+        div = torch.clamp(norm_S / math.sqrt(d_h), min=1.0)
+        S_new = (S_raw.float() / div).to(S_raw.dtype)
+
+        # Madhava 5th-Order Harmonic Readout: u_holo = Phi(S_new) @ q_t
+        Phi_S = self._madhava_wave(S_new)
+        u_holo = self._mem_matvec(Phi_S, q_t)
+        return h_t, h_star, u_holo, q_t, k_t, v_t, S_new
 
     def forward(
         self,
@@ -197,14 +257,13 @@ class SutraBlock(nn.Module):
         h_t = state["h"]
         # Normalize history tensors to (B*H, d_h, d_h) while accepting (B, D, D) or (B, H, d_h, d_h)
         S_hist = [s.reshape(BH, d_h, d_h) for s in state["S_history"]]
-        S_t = S_hist[0]
 
         # Pre-Layer RMSNorm condition incoming coordinates
         x_norm = self.ln(x)
 
         # Precompute time-independent input projections once over (B, T, D) instead of inside the loop
-        x_in_all = self.W_in(x_norm)
-        inv_tau_all = 1.0 / (F.softplus(self.W_tau(x_norm)) + self.tau_base + 1e-4)
+        x_in_steps = self.W_in(x_norm).unbind(dim=1)
+        inv_tau_steps = (1.0 / (F.softplus(self.W_tau(x_norm)) + self.tau_base + 1e-4)).unbind(dim=1)
 
         h_star_list = []
         u_holo_list = []
@@ -212,55 +271,15 @@ class SutraBlock(nn.Module):
 
         # Recurrent temporal step: Pratibha Continuous ODE & Ramanujan Memory
         for t in range(T):
-            # 1. Pratibha Liquid ODE Continuous Flow (Semi-Implicit Euler)
-            g_t = torch.tanh(x_in_all[:, t, :] + self.W_rec(h_t))
-            inv_tau_t = inv_tau_all[:, t, :]
-            denom = 1.0 + self.dt * (inv_tau_t + torch.abs(g_t))
-            numer = h_t + self.dt * (g_t * self.A_syn)
-            h_t = numer / denom
-
-            # 2. System-2 Contracting Predictive Attractor (Banach Contraction)
-            h_k = h_t
-            for _ in range(self.k_rec):
-                q_k = self.W_Q(h_k)
-                mu_p_k = self._mem_matvec(S_t, q_k)
-                mu_q_k = self.W_mu_q(h_k)
-                h_k = h_k - self.gamma_rec * (mu_q_k - mu_p_k)
-            h_star = h_k
+            h_t, h_star, u_holo, q_t, k_t, v_t, S_t = self._step_fn(
+                x_in_steps[t], inv_tau_steps[t], h_t, S_hist, B
+            )
+            S_hist = [S_t] + S_hist[:-1]
             h_star_list.append(h_star)
-
-            q_t = self.W_Q(h_star)
-            k_t = self.W_K(h_star)
-            v_t = self.W_V(h_star)
+            u_holo_list.append(u_holo)
             q_list.append(q_t)
             k_list.append(k_t)
             v_list.append(v_t)
-
-            # 3. Madhava-Ramanujan O(1) Continued-Fraction Memory Update (block-diagonal across H heads)
-            k_h = k_t.reshape(BH, d_h, 1)
-            v_h = v_t.reshape(BH, 1, d_h)
-            U_t = torch.bmm(k_h, v_h) / math.sqrt(d_h)
-            alpha = F.softplus(self.W_gates(h_star))
-            if H > 1:
-                alpha_h = alpha.unsqueeze(1).expand(B, H, self.config.depth).reshape(BH, self.config.depth)
-            else:
-                alpha_h = alpha
-
-            G = self.I_head.to(dtype=U_t.dtype).unsqueeze(0).expand(BH, -1, -1)
-            for d_idx in reversed(range(self.config.depth)):
-                gate_d = alpha_h[:, d_idx:d_idx+1].unsqueeze(-1)
-                G = self._pade_resolvent(gate_d * torch.bmm(S_hist[d_idx], G))
-
-            S_raw = self.gamma_mem * S_t + torch.bmm(U_t, G)
-            norm_S = self._safe_frobenius_norm(S_raw)
-            div = torch.clamp(norm_S / math.sqrt(d_h), min=1.0)
-            S_t = S_raw / div
-            S_hist = [S_t] + S_hist[:-1]
-
-            # Madhava 5th-Order Harmonic Readout: u_holo = Phi(S_t) @ q_t
-            Phi_S = self._madhava_wave(S_t)
-            u_holo = self._mem_matvec(Phi_S, q_t)
-            u_holo_list.append(u_holo)
 
         H_star = torch.stack(h_star_list, dim=1)   # (B, T, D)
         U_holo = torch.stack(u_holo_list, dim=1)   # (B, T, D)

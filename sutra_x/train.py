@@ -105,13 +105,14 @@ min_lr = 3.5e-5                 # Minimum learning rate (learning_rate / 10)
 synaptogenesis_interval = 50    # Interval to check and trigger Paninian SVD surgery
 synap_threshold = 0.20          # Epistemic surprise threshold (D_KL)
 
-# Hardware & System Detection (T4/Volta -> float16, Ampere/Hopper -> bfloat16)
+# Hardware & System Detection (hardware bf16 requires Ampere sm_80+; Turing T4 uses float16 Tensor Cores)
 device = 'cuda' if torch.cuda.is_available() else 'cpu'
 if torch.cuda.is_available():
-    dtype = 'bfloat16' if torch.cuda.is_bf16_supported() else 'float16'
+    major_cap, _ = torch.cuda.get_device_capability(0)
+    dtype = 'bfloat16' if (major_cap >= 8 and torch.cuda.is_bf16_supported()) else 'float16'
 else:
     dtype = 'float32'
-compile_model = False           # torch.compile (requires PyTorch 2.0+ on Linux/CUDA)
+compile_model = False           # Uses torch.compile on per-token step/model when True on Linux/CUDA
 
 # -----------------------------------------------------------------------------
 # Dynamic Configurator Overrides (nanoGPT Parity)
@@ -293,8 +294,9 @@ model.to(device)
 
 if compile_model and device_type == 'cuda':
     if master_process:
-        print("[SUTRA-X ENGINE] Compiling model with torch.compile()...")
-    model = torch.compile(model)
+        print("[SUTRA-X ENGINE] Compiling per-token cognitive step with torch.compile()...")
+    for blk in model.h:
+        blk.compile_step()
 
 if master_process:
     total_params = model.get_num_params()

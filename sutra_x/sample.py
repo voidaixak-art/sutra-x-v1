@@ -49,7 +49,8 @@ top_k = 40                      # Retain only top_k most likely tokens
 seed = 1337
 device = 'cuda' if torch.cuda.is_available() else 'cpu'
 if torch.cuda.is_available():
-    dtype = 'bfloat16' if torch.cuda.is_bf16_supported() else 'float16'
+    major_cap, _ = torch.cuda.get_device_capability(0)
+    dtype = 'bfloat16' if (major_cap >= 8 and torch.cuda.is_bf16_supported()) else 'float16'
 else:
     dtype = 'float32'
 
