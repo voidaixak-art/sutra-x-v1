@@ -287,35 +287,36 @@ class SutraBlock(nn.Module):
         K = torch.stack(k_list, dim=1)             # (B, T, D)
         V = torch.stack(v_list, dim=1)             # (B, T, D)
 
-        # 4. Master Equation 1: Sequence-Wide Navya-Nyaya Badha Attention
-        # Associative equivalence: (Q @ Pi_v) @ (K @ Pi_v @ C_Sigma.T).T == (Q @ (Pi_v @ C_Sigma @ Pi_v.T)) @ K.T
-        if pi_c_pi is None or c_norm is None:
-            Pi_f = Pi_v.float()
-            C_f = C_Sigma.float()
-            pi_c_pi_f = torch.matmul(torch.matmul(Pi_f, C_f), Pi_f.T)
-            c_norm_f = torch.sqrt(torch.sum(C_f ** 2) + 1e-6)
-        else:
-            pi_c_pi_f = pi_c_pi.float()
-            c_norm_f = c_norm.float()
+        # 4. Master Equation 1: Sequence-Wide Navya-Nyaya Badha Attention (disable AMP downcast for FP32 masks/softmax)
+        with torch.amp.autocast(device_type=x.device.type, enabled=False):
+            # Associative equivalence: (Q @ Pi_v) @ (K @ Pi_v @ C_Sigma.T).T == (Q @ (Pi_v @ C_Sigma @ Pi_v.T)) @ K.T
+            if pi_c_pi is None or c_norm is None:
+                Pi_f = Pi_v.float()
+                C_f = C_Sigma.float()
+                pi_c_pi_f = torch.matmul(torch.matmul(Pi_f, C_f), Pi_f.T)
+                c_norm_f = torch.sqrt(torch.sum(C_f ** 2) + 1e-6)
+            else:
+                pi_c_pi_f = pi_c_pi.float()
+                c_norm_f = c_norm.float()
 
-        # Execute Badha scoring and softmax in float32 to eliminate float16 underflow/overflow
-        Q_f = Q.float()
-        K_f = K.float()
-        V_score = torch.bmm(torch.matmul(Q_f, pi_c_pi_f), K_f.transpose(1, 2)) / math.sqrt(self.dim)  # (B, T, T)
+            Q_f = Q.float()
+            K_f = K.float()
+            V_f = V.float()
+            V_score = torch.bmm(torch.matmul(Q_f, pi_c_pi_f), K_f.transpose(1, 2)) / math.sqrt(self.dim)  # (B, T, T)
 
-        causal_invalid = torch.triu(torch.ones((T, T), dtype=torch.bool, device=x.device), diagonal=1)
-        valid_mask = ~(causal_invalid.unsqueeze(0) | (V_score < 0.0))
+            causal_invalid = torch.triu(torch.ones((T, T), dtype=torch.bool, device=x.device), diagonal=1)
+            valid_mask = ~(causal_invalid.unsqueeze(0) | (V_score < 0.0))
 
-        raw_scores = torch.bmm(Q_f, K_f.transpose(1, 2)) / math.sqrt(self.dim)
-        masked_scores = raw_scores.masked_fill(~valid_mask, -1e9)
+            raw_scores = torch.bmm(Q_f, K_f.transpose(1, 2)) / math.sqrt(self.dim)
+            masked_scores = raw_scores.masked_fill(~valid_mask, -1e9)
 
-        max_scores = masked_scores.max(dim=-1, keepdim=True).values
-        has_valid = valid_mask.any(dim=-1, keepdim=True)
-        exp_scores = torch.exp(masked_scores - torch.clamp(max_scores, min=-1e4)) * valid_mask.float()
-        sum_exp = torch.sum(exp_scores, dim=-1, keepdim=True).clamp(min=1e-9)
-        attn_weights = torch.where(has_valid, exp_scores / sum_exp, torch.zeros_like(exp_scores))
+            max_scores = masked_scores.max(dim=-1, keepdim=True).values
+            has_valid = valid_mask.any(dim=-1, keepdim=True)
+            exp_scores = torch.exp(masked_scores - torch.clamp(max_scores, min=-1e4)) * valid_mask.float()
+            sum_exp = torch.sum(exp_scores, dim=-1, keepdim=True).clamp(min=1e-9)
+            attn_weights = torch.where(has_valid, exp_scores / sum_exp, torch.zeros_like(exp_scores))
 
-        u_attn = torch.bmm(attn_weights.to(V.dtype), V)  # (B, T, D)
+            u_attn = torch.bmm(attn_weights, V_f).to(V.dtype)  # (B, T, D)
 
         # 5. Master Equation 1: Unified Triadic Energy-Balanced Fusion
         u_raw = (H_star + U_holo + u_attn) / math.sqrt(3.0)
@@ -441,11 +442,12 @@ class SutraModel(nn.Module):
         B, T = idx.size()
         states = self.init_state(B, device)
 
-        # Precompute invariant Navya-Nyaya bilinear operators once across all layers
-        Pi_f = self.Pi_v.float()
-        C_f = self.C_Sigma.float()
-        pi_c_pi = torch.matmul(torch.matmul(Pi_f, C_f), Pi_f.T)
-        c_norm = torch.sqrt(torch.sum(C_f ** 2) + 1e-6)
+        # Precompute invariant Navya-Nyaya bilinear operators in float32 once across all layers
+        with torch.amp.autocast(device_type=device.type, enabled=False):
+            Pi_f = self.Pi_v.float()
+            C_f = self.C_Sigma.float()
+            pi_c_pi = torch.matmul(torch.matmul(Pi_f, C_f), Pi_f.T)
+            c_norm = torch.sqrt(torch.sum(C_f ** 2) + 1e-6)
 
         # Coordinate embedding (Zero positional wpe!)
         x = self.drop(self.wte(idx))  # (B, T, D)
