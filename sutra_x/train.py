@@ -23,12 +23,9 @@ Features:
 
 import os
 import sys
-import csv
-import json
 import time
 import math
 import pickle
-import urllib.request
 from contextlib import nullcontext
 
 # Windows UTF-8 console support
@@ -116,13 +113,6 @@ if torch.cuda.is_available():
 else:
     dtype = 'float32'
 compile_model = False           # Uses torch.compile on per-token step/model when True on Linux/CUDA
-
-# Monitoring & Overnight Safeguards (Zero-Setup CSV + Optional Telegram Phone Alerts)
-save_metrics_csv = True         # Writes out_dir/metrics.csv for loss curve inspection
-nan_patience = 3                # Consecutive non-finite/divergent steps before safe auto-stop
-max_loss_guard = 50.0           # Loss divergence guard threshold
-telegram_token = ''             # Optional Bot Token (or env TELEGRAM_BOT_TOKEN)
-telegram_chat_id = ''           # Optional Chat ID (or env TELEGRAM_CHAT_ID)
 
 # -----------------------------------------------------------------------------
 # Dynamic Configurator Overrides (nanoGPT Parity)
@@ -367,58 +357,7 @@ def get_lr(it: int) -> float:
 
 
 # -----------------------------------------------------------------------------
-# 7. Overnight Monitoring Helpers (CSV Logger + Optional Telegram Alerts)
-# -----------------------------------------------------------------------------
-
-METRICS_CSV_PATH = os.path.join(out_dir, 'metrics.csv')
-METRICS_HEADER = ['timestamp', 'step', 'train_loss', 'val_loss', 'surprise_kl', 'grad_norm', 'lr', 'step_ms', 'tok_per_sec']
-
-
-def log_metrics_csv(step: int, train_loss, val_loss, surprise_kl, grad_norm, lr_val: float, step_ms: float, tok_s: float):
-    """Appends training or evaluation metrics cleanly to out_dir/metrics.csv."""
-    if not save_metrics_csv or not master_process:
-        return
-    try:
-        file_exists = os.path.exists(METRICS_CSV_PATH) and os.path.getsize(METRICS_CSV_PATH) > 0
-        with open(METRICS_CSV_PATH, 'a', newline='', encoding='utf-8') as f:
-            writer = csv.writer(f)
-            if not file_exists:
-                writer.writerow(METRICS_HEADER)
-            writer.writerow([
-                time.strftime('%Y-%m-%d %H:%M:%S'),
-                step,
-                f"{train_loss:.4f}" if isinstance(train_loss, float) else '',
-                f"{val_loss:.4f}" if isinstance(val_loss, float) else '',
-                f"{surprise_kl:.4f}" if isinstance(surprise_kl, float) else '',
-                f"{grad_norm:.3f}" if isinstance(grad_norm, float) else '',
-                f"{lr_val:.2e}",
-                f"{step_ms:.1f}",
-                f"{tok_s:.0f}",
-            ])
-    except Exception:
-        pass
-
-
-def notify_telegram(message: str):
-    """Sends a non-blocking alert to Telegram if token & chat_id are configured."""
-    if not master_process:
-        return
-    tok = (telegram_token or os.environ.get('TELEGRAM_BOT_TOKEN', '')).strip()
-    cid = (telegram_chat_id or os.environ.get('TELEGRAM_CHAT_ID', '')).strip()
-    if not tok or not cid:
-        return
-    try:
-        url = f"https://api.telegram.org/bot{tok}/sendMessage"
-        payload = json.dumps({'chat_id': cid, 'text': message}).encode('utf-8')
-        req = urllib.request.Request(url, data=payload, headers={'Content-Type': 'application/json'})
-        with urllib.request.urlopen(req, timeout=5) as resp:
-            resp.read()
-    except Exception as exc:
-        print(f"[MONITOR WARNING] Telegram alert failed (training unaffected): {exc}")
-
-
-# -----------------------------------------------------------------------------
-# 8. SUTRA-X Sovereign Master Training Loop
+# 7. SUTRA-X Sovereign Master Training Loop
 # -----------------------------------------------------------------------------
 
 if master_process:
@@ -428,18 +367,11 @@ if master_process:
     print(f"Batch Size: {batch_size} | Total Iterations: {max_iters}")
     print("Zero Transformer Pollution | Pure Indian-Mathematical Bedrock")
     print("=" * 80)
-    notify_telegram(
-        f"[SUTRA-X Started]\nParams: {total_params:,} | Device: {device} ({dtype})\n"
-        f"Block: {block_size} | Max Iters: {max_iters} | Out: {out_dir}"
-    )
 
 X, Y = get_batch('train')
 t0 = time.time()
 raw_model = model.module if ddp else model
 tokens_per_iter = ddp_world_size * gradient_accumulation_steps * batch_size * block_size
-bad_loss_streak = 0
-last_tok_per_sec = 0.0
-aborted_on_nan = False
 
 while True:
     # 1. Update learning rate per cosine schedule
@@ -453,11 +385,9 @@ while True:
         losses = estimate_loss()
         eval_dt = time.time() - eval_t0
         print(f"\n---> [EVAL STEP {iter_num:4d}] Train Loss: {losses['train']:.4f} | Val Loss: {losses['val']:.4f} (Eval time: {eval_dt*1000:.0f}ms)")
-        log_metrics_csv(iter_num, losses['train'], losses['val'], None, None, lr, eval_dt * 1000, last_tok_per_sec)
 
-        is_new_best = losses['val'] < best_val_loss
         # Save checkpoint atomically if validation loss improves or forced
-        if is_new_best or always_save_checkpoint:
+        if losses['val'] < best_val_loss or always_save_checkpoint:
             best_val_loss = min(best_val_loss, losses['val'])
             if iter_num > 0:
                 ckpt_save_path = os.path.join(out_dir, 'ckpt.pt')
@@ -475,13 +405,6 @@ while True:
                 print(f"     [CHECKPOINT] Saving sovereign checkpoint to {ckpt_save_path} (Best Val Loss: {best_val_loss:.4f})")
                 torch.save(checkpoint_dict, ckpt_tmp_path)
                 os.replace(ckpt_tmp_path, ckpt_save_path)
-
-        tag = " (New Best!)" if is_new_best else ""
-        notify_telegram(
-            f"[SUTRA-X Step {iter_num}/{max_iters}]{tag}\n"
-            f"Train: {losses['train']:.4f} | Val: {losses['val']:.4f} | Best: {best_val_loss:.4f}\n"
-            f"Speed: {last_tok_per_sec:.0f} tok/s | LR: {lr:.2e}"
-        )
 
     # 3. Master Equation 5: Autonomous Paninian Synaptogenesis Trigger (DDP Synchronized)
     if iter_num > 0 and iter_num % synaptogenesis_interval == 0:
@@ -516,28 +439,7 @@ while True:
         X, Y = get_batch('train')  # Prefetch next batch asynchronously
         scaler.scale(loss).backward()
 
-    # 5. NaN / Divergence Auto-Stop Guard (protects cloud GPU hours & last good checkpoint)
-    stop_now = False
-    if master_process:
-        if (not math.isfinite(step_loss)) or (step_loss > max_loss_guard):
-            bad_loss_streak += 1
-            print(f"[GUARD WARNING] Abnormal loss at step {iter_num}: {step_loss} (streak {bad_loss_streak}/{nan_patience})")
-            if bad_loss_streak >= nan_patience:
-                stop_now = True
-                aborted_on_nan = True
-                print(f"[AUTO-STOP] Halting training at step {iter_num} to protect GPU quota & last valid ckpt.")
-                notify_telegram(f"[AUTO-STOP] SUTRA-X halted at step {iter_num}: loss={step_loss} for {nan_patience} steps.")
-        else:
-            bad_loss_streak = 0
-    if ddp:
-        stop_flag = torch.tensor([1 if stop_now else 0], dtype=torch.int32, device=device)
-        torch.distributed.broadcast(stop_flag, src=0)
-        stop_now = (stop_flag.item() == 1)
-    if stop_now:
-        optimizer.zero_grad(set_to_none=True)
-        break
-
-    # 6. Gradient Clipping & Optimizer Update
+    # 5. Gradient Clipping & Optimizer Update
     if grad_clip != 0.0:
         scaler.unscale_(optimizer)
         grad_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), grad_clip)
@@ -546,21 +448,18 @@ while True:
     scaler.update()
     optimizer.zero_grad(set_to_none=True)
 
-    # 7. Timing & Live Logging
+    # 6. Timing & Live Logging
     t1 = time.time()
     dt = t1 - t0
     t0 = t1
-
-    tok_per_sec = tokens_per_iter / max(dt, 1e-6)
-    last_tok_per_sec = tok_per_sec
 
     if iter_num % log_interval == 0 and master_process:
         loss_val = step_loss
         unwrapped_log_model = getattr(raw_model, '_orig_mod', raw_model)
         surprise_val = getattr(unwrapped_log_model, 'last_surprise', 0.0)
         grad_norm_val = grad_norm.item() if grad_clip != 0.0 else 0.0
+        tok_per_sec = tokens_per_iter / max(dt, 1e-6)
         print(f"step {iter_num:4d} | Free Energy: {loss_val:.4f} | Surprise D_KL: {surprise_val:.4f} | Grad: {grad_norm_val:.3f} | LR: {lr:.2e} | {dt*1000:.1f}ms | {tok_per_sec:.0f} tok/s")
-        log_metrics_csv(iter_num, loss_val, None, surprise_val, grad_norm_val, lr, dt * 1000, tok_per_sec)
 
     iter_num += 1
 
@@ -572,10 +471,7 @@ if ddp:
     destroy_process_group()
 
 if master_process:
-    status_msg = "AUTO-STOPPED ON DIVERGENCE GUARD" if aborted_on_nan else "TRAINING COMPLETE"
     print("\n" + "=" * 80)
-    print(f"SUTRA-X v2.0 {status_msg}! Best Val Loss: {best_val_loss:.4f} | Metrics: {METRICS_CSV_PATH}")
+    print("SUTRA-X v2.0 TRAINING COMPLETE! ALL CHECKPOINTS PRESERVED.")
     print("=" * 80)
-    if not aborted_on_nan:
-        notify_telegram(f"[SUTRA-X Complete] Finished {max_iters} steps! Best Val Loss: {best_val_loss:.4f}")
 

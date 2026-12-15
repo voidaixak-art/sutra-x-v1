@@ -21,7 +21,6 @@ Format: High-speed Memory-Mapped uint16 binary files (train.bin, val.bin)
 
 import os
 import sys
-import gc
 import time
 import argparse
 import pickle
@@ -183,9 +182,7 @@ def prepare_corpus(
                     f"  -> Progress: {total_done:,} / {target_tokens:,} ({total_done / target_tokens * 100:.1f}%) "
                     f"| Train: {train_written:,} | Val: {val_written:,} | {rate:,.0f} tok/s"
                 )
-                step_inc = min(5_000_000, max(500_000, target_tokens // 20))
-                while next_log_tokens <= total_done:
-                    next_log_tokens += step_inc
+                next_log_tokens += min(5_000_000, max(500_000, target_tokens // 20))
 
         # Final flush safeguards
         if val_buffer and val_written < val_target:
@@ -210,12 +207,6 @@ def prepare_corpus(
     print(f"Val File   : {val_bin_path} ({os.path.getsize(val_bin_path) / 1e9:.3f} GB | {val_written:,} tokens)")
     print(f"Mix Actuals: {tok_counts}")
     print("=" * 80)
-
-    # Release streaming iterators before exit to minimize aiohttp teardown noise
-    streams.clear()
-    ds_math = ds_py = ds_cosmo = None
-    gc.collect()
-    sys.stdout.flush()
 
 
 if __name__ == '__main__':
